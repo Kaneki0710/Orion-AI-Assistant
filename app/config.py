@@ -1,0 +1,169 @@
+# ============================================================
+#  CONFIGURAÇÕES DO ORION — valores padrão (pasta app/)
+#  Dica: quase tudo aqui dá para mudar pela janela de Configurações
+#  (ícone do Orion perto do relógio -> Configurações). O que você muda lá
+#  fica salvo em configuracoes.json e tem prioridade sobre este arquivo.
+# ============================================================
+
+NOME_ASSISTENTE = "Orion"
+SIGNIFICADO_NOME = "O.R.I.O.N. — Operador de Rotinas e Inteligência Online"
+SEU_NOME = ""  # ex: "Ana" — se deixar vazio, ele te chama de "senhor"
+
+# Modelos de IA, em ordem de preferência. Quando um bate o limite grátis,
+# ele pula para o próximo na hora (cada modelo tem o próprio limite).
+# Os do Gemini só funcionam se você criar o arquivo chave_gemini.txt.
+MODELOS = [
+    ("groq", "openai/gpt-oss-120b"),
+    ("gemini", "gemini-3.6-flash"),
+    ("groq", "qwen/qwen3.8-27b"),
+    ("gemini", "gemini-3.5-flash-lite"),
+    ("groq", "openai/gpt-oss-20b"),
+]
+MODELO_VOZ = "whisper-large-v3-turbo"   # fala -> texto
+
+# Voz que ele usa para falar (outras: "pt-BR-FranciscaNeural", "pt-BR-ThalitaNeural")
+VOZ = "pt-BR-AntonioNeural"
+VELOCIDADE_VOZ = "+10%"  # "+0%" normal, "+20%" mais rápido, "-10%" mais lento
+
+# Como ele escuta:
+#   "ativacao" = fica sempre ouvindo; você fala "Hey Jarvis, abre o Discord" (igual "Ok Google")
+#   "enter"    = só escuta quando você aperta Enter
+MODO_ESCUTA = "ativacao"
+
+# Jeitos que o nome pode ser entendido (sem acento, minúsculo).
+# Se ele não te reconhecer, olhe no terminal como ele escreveu o nome e adicione aqui.
+# Funciona tanto "Hey Orion" quanto "Hey Jarvis".
+PALAVRAS_ATIVACAO = ["orion", "orium", "oriom", "orio", "oryon", "orian", "orions", "orayon", "orayan", "oraion", "oreon",
+                     "jarvis", "jarves", "jarvi", "jarviz", "javis", "djarvis", "jarbas", "jervis"]
+
+# Para chamar é preciso falar "Hey" antes do nome ("Hey Jarvis").
+# Jeitos que o "Hey" pode ser entendido:
+PREFIXOS_ATIVACAO = ["hey", "hei", "ei", "ey", "rei", "hay", "e", "ai", "oi", "hi", "rey"]
+EXIGIR_HEY = True   # False = basta falar o nome em qualquer parte da frase
+ACEITAR_NOME_NO_INICIO = False  # True = aceita "Orion, abre..." sem o Hey (dispara mais à toa)
+POSICAO_MAXIMA_CHAMADA = 4      # o "Hey Orion" precisa estar nas primeiras palavras da frase
+# Nomes "de verdade": ele também aceita palavras parecidas (Orayon, Oreon, Javis...)
+NOMES_BASE = ["orion", "jarvis"]
+
+# ------------------------------------------------------------
+#  App (bolinha)
+# ------------------------------------------------------------
+MODO_CONVERSA = True    # depois de responder, continua ouvindo sem precisar do "Hey Orion"
+CONVERSA_SEGUNDOS = 8   # por quanto tempo
+PALAVRA_DISPENSAR = "dispensado"   # fale isso (ou "pode minimizar") para ele se esconder
+MOSTRAR_LEGENDA = True  # mostra o que você falou e a resposta embaixo da bolinha
+TAMANHO_BOLINHA = 1.0   # 1.0 normal, 1.3 maior, 0.8 menor
+TEMA = "gelo_dourado"   # gelo_dourado | nebulosa | neon | supernova
+
+# Quantas mensagens recentes da conversa ele mantém como contexto
+TAMANHO_HISTORICO = 6   # menos histórico = gasta menos limite
+MAX_TOKENS_RESPOSTA = 2500   # alto o suficiente para escrever arquivos de código inteiros
+
+# Microfone: segundos de silêncio para considerar que você parou de falar
+SILENCIO_PARA_PARAR = 0.9
+TEMPO_MAXIMO_FALA = 15  # segundos (falas maiores são cortadas)
+ESPERA_COMANDO = 7      # depois do "Hey Orion" + bip, quanto tempo ele espera você falar
+
+# Sensibilidade do microfone:
+#   ele não te ouve direito  -> DIMINUA a SENSIBILIDADE (ex: 2.0) ou o VOLUME_MINIMO (ex: 150)
+#   ele reage a qualquer barulho -> AUMENTE (ex: 4.0 / 500)
+SENSIBILIDADE = 2.5
+VOLUME_MINIMO = 250
+
+# ------------------------------------------------------------
+#  Programas que o Orion pode abrir (nome falado -> comando/caminho)
+#  Só o que estiver aqui pode ser aberto. Adicione os seus.
+# ------------------------------------------------------------
+PROGRAMAS = {
+    "bloco de notas": "notepad.exe",
+    "calculadora": "calc.exe",
+    "explorador de arquivos": "explorer.exe",
+    "gerenciador de tarefas": "taskmgr.exe",
+    "chrome": r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    "discord": r"%LOCALAPPDATA%\Discord\Update.exe --processStart Discord.exe",
+    "steam": r"C:\Program Files (x86)\Steam\steam.exe",
+    "vs code": r"%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe",
+    "obs": r"C:\Program Files\obs-studio\bin\64bit\obs64.exe",
+}
+
+# ------------------------------------------------------------
+#  Scripts Python seus que o Orion pode rodar (nome -> caminho do .py)
+#  Exemplo:
+#  "backup das fotos": r"C:\Users\SeuUsuario\scripts\backup_fotos.py",
+# ------------------------------------------------------------
+SCRIPTS = {
+}
+
+def _pasta_do_windows(guid, padrao):
+    """Acha a pasta de verdade do usuário (mesmo se ele mudou a Área de Trabalho de lugar)."""
+    from pathlib import Path
+    try:
+        import ctypes
+        import uuid
+
+        class GUID(ctypes.Structure):
+            _fields_ = [("Data1", ctypes.c_ulong), ("Data2", ctypes.c_ushort), ("Data3", ctypes.c_ushort),
+                        ("Data4", ctypes.c_ubyte * 8)]
+
+        u = uuid.UUID(guid)
+        g = GUID(u.fields[0], u.fields[1], u.fields[2], (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+        caminho = ctypes.c_wchar_p()
+        if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(g), 0, None, ctypes.byref(caminho)) == 0:
+            resultado = caminho.value
+            ctypes.windll.ole32.CoTaskMemFree(caminho)
+            return resultado
+    except Exception:
+        pass
+    return str(Path.home() / padrao)
+
+
+# ------------------------------------------------------------
+#  Pastas onde o Orion pode procurar, abrir, ler e editar arquivos
+#  (apelido -> caminho). Ele NÃO mexe em nada fora daqui.
+#  A primeira da lista é a pasta padrão.
+# ------------------------------------------------------------
+PASTAS = {
+    "area de trabalho": _pasta_do_windows("B4BFCC3A-DB2C-424C-B029-7FE99A87C641", "Desktop"),
+    "documentos": _pasta_do_windows("FDD39AD0-238F-46AF-ADB4-6C85480369C7", "Documents"),
+    "downloads": _pasta_do_windows("374DE290-123F-4565-9164-39C4925E467B", "Downloads"),
+    "imagens": _pasta_do_windows("33E28130-4E1E-4676-835A-98395C3BC3BB", "Pictures"),
+}
+# Outras pastas você libera por voz ("Hey Orion, libera a pasta X") ou em Configurações -> Pastas.
+# Elas ficam salvas em dados/pastas_extras.json.
+
+
+# ============================================================
+#  Configurações feitas pela janela (não mexa daqui para baixo)
+# ============================================================
+import json as _json
+import orion_caminhos as _caminhos
+
+ARQ_PERSONALIZADAS = _caminhos.DADOS / "configuracoes.json"
+EDITAVEIS = {"SEU_NOME", "NOME_ASSISTENTE", "VOZ", "VELOCIDADE_VOZ", "MODO_CONVERSA", "CONVERSA_SEGUNDOS",
+             "PALAVRA_DISPENSAR", "MOSTRAR_LEGENDA", "TAMANHO_BOLINHA", "TEMA", "SENSIBILIDADE"}
+
+
+def _carregar_personalizadas():
+    try:
+        dados = _json.loads(ARQ_PERSONALIZADAS.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    for k, v in dados.items():
+        if k in EDITAVEIS:
+            globals()[k] = v
+
+
+def salvar(**valores):
+    """Muda configurações na hora e guarda no configuracoes.json."""
+    try:
+        dados = _json.loads(ARQ_PERSONALIZADAS.read_text(encoding="utf-8"))
+    except Exception:
+        dados = {}
+    for k, v in valores.items():
+        if k in EDITAVEIS:
+            dados[k] = v
+            globals()[k] = v
+    ARQ_PERSONALIZADAS.write_text(_json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+_carregar_personalizadas()

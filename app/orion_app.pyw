@@ -1,0 +1,699 @@
+"""
+ORION — app de fundo.
+Fica escondido ouvindo. Ao ouvir "Hey Orion", aparece o orb (a constelação de Órion)
+acima da barra de tarefas. Fale "Dispensado" (ou "pode minimizar") para ele se esconder.
+Ícone perto do relógio -> Configurações, pausar, sair.
+"""
+import math
+import os
+import random
+import sys
+import threading
+import time
+import tkinter as tk
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+import ctypes
+from ctypes import wintypes
+
+_DADOS = Path(__file__).resolve().parent.parent / "dados"
+_PEDIDO_CONFIG = _DADOS / "abrir_config.pedido"
+
+# --- só uma cópia aberta por vez: abrir de novo = abrir as Configurações do que já está rodando ---
+_mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "ORION_APP_UNICO")
+if ctypes.windll.kernel32.GetLastError() == 183:
+    try:
+        _DADOS.mkdir(exist_ok=True)
+        _PEDIDO_CONFIG.write_text("1")
+    except Exception:
+        ctypes.windll.user32.MessageBoxW(0, "O Orion já está aberto (diga \"Hey Orion\").", "Orion", 0x40)
+    sys.exit(0)
+
+
+def _garantir_dependencias():
+    """Na primeira vez (ou se faltar algo), instala os pacotes numa janela visível."""
+    import importlib.util
+    import subprocess
+    pacotes = {"sounddevice": "sounddevice", "pyautogui": "pyautogui", "pystray": "pystray",
+               "PIL": "pillow", "edge_tts": "edge-tts", "vosk": "vosk"}
+    faltando = [pip for mod, pip in pacotes.items() if importlib.util.find_spec(mod) is None]
+    if not faltando:
+        return
+    ctypes.windll.user32.MessageBoxW(
+        0, "Primeira vez abrindo o Orion: vou instalar o que ele precisa (" + ", ".join(faltando) +
+        ").\nVai abrir uma janela preta, é só esperar ela fechar.", "Orion", 0x40)
+    python = Path(sys.executable)
+    if python.name.lower() == "pythonw.exe" and python.with_name("python.exe").exists():
+        python = python.with_name("python.exe")
+    subprocess.run([str(python), "-m", "pip", "install", *faltando],
+                   creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+
+
+_garantir_dependencias()
+
+try:
+    ctypes.windll.shcore.SetProcessDpiAwareness(1)
+except Exception:
+    pass
+
+import config          # noqa: E402
+import jarvis as J     # noqa: E402
+
+ARQ_PID = J.DADOS / "orion.pid"
+ARQ_PID.write_text(str(os.getpid()))
+
+
+# ============================================================
+#  ESTADO COMPARTILHADO (thread da voz <-> tela)
+# ============================================================
+class Estado:
+    modo = "dormindo"      # dormindo | ouvindo | pensando | falando
+    voce = ""
+    resposta = ""
+    pausado = False
+    sair = False
+    chamado = False        # chamado pelo ícone em vez da voz
+    dispensar = False      # pedido para esconder (clique no orb)
+    pedir_pausa = False
+    abrir_config = False
+    previa_ate = 0.0       # mostrar o orb de exemplo (Configurações)
+
+
+E = Estado()
+APP = None
+
+
+def estado(modo, voce=None, resposta=None):
+    E.modo = modo
+    if voce is not None:
+        E.voce = voce
+    if resposta is not None:
+        E.resposta = resposta
+
+
+# ============================================================
+#  VOZ (thread de fundo)
+# ============================================================
+def som_dispensar():
+    J.FALANDO.set()
+    try:
+        import winsound
+        winsound.Beep(880, 70)
+        winsound.Beep(600, 90)
+    except Exception:
+        pass
+    finally:
+        time.sleep(0.08)
+        J.FALANDO.clear()
+
+
+def esperar_fala(ouvido, segundos):
+    fim = time.time() + segundos
+    while (time.time() < fim or ouvido.gravando) and not E.sair and not E.dispensar:
+        wav = ouvido.proxima(espera=0.15)
+        if wav:
+            return wav
+    return None
+
+
+def transcrever_seguro(wav):
+    try:
+        return J.transcrever(wav)
+    except J.RateLimitError:
+        J.log("limite de transcrição atingido, pausando 60 s")
+        if E.modo != "dormindo":
+            estado("falando", resposta="Limite de transcrição atingido, vou pausar um minuto.")
+            J.falar("Limite de transcrição atingido, vou pausar um minuto.")
+            estado("dormindo", "", "")
+        time.sleep(60)
+    except Exception as e:
+        J.log(f"erro ao transcrever: {e!r}")
+    return ""
+
+
+def responder(comando):
+    """Responde um comando. Devolve False se a conversa deve acabar."""
+    if J.eh_sair(comando):
+        J.log(f"SAIR por: {comando}")
+        estado("falando", comando, "Desligando. Até mais.")
+        J.falar("Desligando. Até mais.")
+        E.sair = True
+        return False
+    if J.eh_dispensa(comando):
+        J.log(f"DISPENSADO por: {comando}")
+        som_dispensar()
+        return False
+    estado("pensando", comando, "")
+    try:
+        resposta = J.perguntar(comando)
+    except J.RateLimitError:
+        resposta = "Meus modelos gratuitos estão no limite agora. Me dá um minutinho."
+    except J.APIError as e:
+        J.log(f"erro da API: {e}")
+        resposta = "Tive um problema para falar com o servidor."
+    except Exception as e:
+        J.log(f"erro: {e!r}")
+        resposta = "Deu um erro aqui. Está anotado no log."
+    if resposta.strip().upper().startswith("IGNORAR"):
+        J.log(f"ignorado (não era comigo): {comando}")
+        return False
+    estado("falando", resposta=resposta)
+    J.falar(resposta)
+    return True
+
+
+def proximo_comando(ouvido, segundos):
+    """Espera a próxima fala e devolve o texto (sem o 'Hey Orion', se tiver)."""
+    wav = esperar_fala(ouvido, segundos)
+    if not wav:
+        return ""
+    estado("pensando", "…")
+    texto = transcrever_seguro(wav)
+    if not texto:
+        return ""
+    repetido = J.separar_comando(texto)
+    return repetido if repetido else texto
+
+
+def sessao(ouvido, comando):
+    """Uma 'sessão' com o orb aberto: comando, respostas e modo conversa."""
+    E.dispensar = False
+    if not comando:                       # só chamou o nome
+        estado("ouvindo", "", "")
+        J.bip()
+        comando = proximo_comando(ouvido, config.ESPERA_COMANDO)
+    while comando and not E.sair and not E.dispensar:
+        J.log(f"comando: {comando}")
+        if not responder(comando) or not config.MODO_CONVERSA:
+            break
+        estado("ouvindo", "", None)
+        comando = proximo_comando(ouvido, config.CONVERSA_SEGUNDOS)
+    E.dispensar = False
+    ouvido.limpar()                      # chamadas repetidas que ficaram na fila não reabrem o orb
+    estado("dormindo", "", "")
+
+
+FALA_VELHA = 5.0   # segundos: falas mais antigas que isso (fila acumulada) são descartadas
+
+
+def loop_voz():
+    if J.PORTEIRO is None:
+        J.PORTEIRO = J.Porteiro()
+    ouvido = J.Ouvido()
+    if APP:
+        APP.ouvido = ouvido
+    estado("falando", "", f"{config.NOME_ASSISTENTE} online.")
+    J.falar(f"{config.NOME_ASSISTENTE} online.")
+    estado("dormindo", "", "")
+    J.log("app iniciado")
+    while not E.sair:
+        try:
+            if E.chamado:
+                E.chamado = False
+                sessao(ouvido, "")
+                continue
+            fala = ouvido.proxima_fala(espera=0.3)
+            if not fala or E.pausado:
+                continue
+            if time.time() - fala.fim > FALA_VELHA:          # ficou presa na fila: já passou da hora
+                continue
+            nivel = None
+            porteiro = J.PORTEIRO
+            if porteiro and porteiro.pronto and fala.local is not None:
+                nivel = porteiro.nivel(fala.local)
+                if not nivel:
+                    continue                                  # não ouviu "Orion": nem manda para a internet
+            texto = transcrever_seguro_forcado(fala.wav) if nivel == "forte" else transcrever_seguro(fala.wav)
+            comando = J.separar_comando(texto) if texto else None
+            if comando is None and nivel == "forte":          # o detector local ouviu "ei Orion" com certeza
+                comando = J.tirar_chamada(texto) if texto else ""
+                J.log(f"ATIVADO pelo detector local ('{fala.local}'); o Whisper escreveu: {texto}")
+            elif comando is not None:
+                J.log(f"ATIVADO por: {texto}" + (f"  [local: {fala.local}]" if fala.local else ""))
+            if comando is None:
+                continue
+            sessao(ouvido, comando)
+        except Exception as e:
+            J.log(f"erro no loop de voz: {e!r}")
+            estado("dormindo", "", "")
+            time.sleep(1)
+
+
+def transcrever_seguro_forcado(wav):
+    try:
+        return J.transcrever(wav, forcar=True)
+    except J.RateLimitError:
+        return transcrever_seguro(wav)
+    except Exception as e:
+        J.log(f"erro ao transcrever: {e!r}")
+        return ""
+
+
+from orion_tema import TEMAS, tema, mistura, ESTRELAS, LINHAS, icone_imagem  # noqa: E402,F401
+
+CHAVE_TRANSP = "#010203"
+
+ENTRADA = 0.55   # segundos subindo da barra de tarefas
+SAIDA = 0.30     # segundos afundando de volta
+
+
+def ease_out_back(p):
+    """Sobe passando um pouquinho do ponto e volta (o 'quique')."""
+    c1 = 1.9
+    return 1 + (c1 + 1) * (p - 1) ** 3 + c1 * (p - 1) ** 2
+
+
+def ease_in(p):
+    return p * p
+
+
+# ============================================================
+#  TELA
+# ============================================================
+class App:
+    def __init__(self):
+        self.ouvido = None
+        self.nivel = 0.0
+        self.visivel = False
+        self.alpha = 0.0
+        self.ultimo_ativo = 0.0
+        self.aneis = []
+        self.ultimo_anel = 0.0
+        self.rot = -0.12
+        self.legenda_atual = None
+        self.bandeja = None
+        self.t_entrada = 0.0
+        self.t_saida = None
+        self.pulso_feito = True
+        self.escala = 1.0
+        self.desloc_atual = None
+
+        r = self.root = tk.Tk()
+        r.title("ORION_OVERLAY")
+        r.overrideredirect(True)
+        r.attributes("-topmost", True)
+        r.configure(bg=CHAVE_TRANSP)
+        r.attributes("-transparentcolor", CHAVE_TRANSP)
+        r.attributes("-alpha", 0.0)
+        self.c = tk.Canvas(r, bg=CHAVE_TRANSP, highlightthickness=0)
+        self.c.pack()
+        self.construir()
+        r.update()
+
+        # não rouba o foco, não aparece na barra de tarefas nem no Alt+Tab
+        self.hwnd = ctypes.windll.user32.GetParent(r.winfo_id())
+        estilo = ctypes.windll.user32.GetWindowLongW(self.hwnd, -20)
+        ctypes.windll.user32.SetWindowLongW(self.hwnd, -20, estilo | 0x08000000 | 0x00000080 | 0x00000008)
+        self._mostrar(False)
+
+        self.menu = tk.Menu(r, tearoff=0)
+        self.menu.add_command(label="Configurações", command=self.abrir_config)
+        self.menu.add_command(label="Pausar escuta", command=self.alternar_pausa)
+        self.menu.add_separator()
+        self.menu.add_command(label="Sair do Orion", command=lambda: setattr(E, "sair", True))
+        self.c.bind("<Button-3>", lambda e: self.menu.tk_popup(e.x_root, e.y_root))
+        self.c.bind("<Button-1>", lambda e: setattr(E, "dispensar", True))   # clicou = dispensar
+
+        r.after(30, self.quadro)
+
+    # ---------- montagem (uma vez; depois só move) ----------
+    def construir(self):
+        c = self.c
+        c.delete("all")
+        s = self.s = float(config.TAMANHO_BOLINHA)
+        self.R = 58 * s
+        self.W = int(max(2 * self.R + 20, 330 * min(s, 1.2)))
+        self.cx = self.W / 2
+        self.cy = self.R + 8
+        self.H = int(self.cy + self.R + 12 + 120 * min(s, 1.2))
+        c.configure(width=self.W, height=self.H)
+        self._posicionar()
+        T = self.T = tema()
+        cx, cy, R = self.cx, self.cy, self.R
+
+        def oval(**kw):
+            return c.create_oval(0, 0, 0, 0, **kw)
+
+        self.i_painel = c.create_oval(cx - R, cy - R, cx + R, cy + R, fill=T["painel"], outline="")
+        self.i_neb = [oval(fill=cor, outline="") for cor in T["neb"]]
+        rnd = random.Random(7)
+        self.fundo = []
+        for _ in range(24):
+            ang, dist = rnd.uniform(0, 2 * math.pi), math.sqrt(rnd.uniform(0.02, 0.85))
+            self.fundo.append((oval(fill=T["estrela"], outline=""), ang, dist, rnd.uniform(0, 6.3), rnd.uniform(0.5, 1.1)))
+        self.i_linhas = [c.create_line(0, 0, 0, 0, fill=T["linha"], width=max(1, 1.2 * s)) for _ in LINHAS]
+        self.i_aneis = [oval(outline=T["acento"], width=max(1, 1.6 * s), state="hidden") for _ in range(5)]
+        self.i_estrelas = []
+        for x, y, tam, tipo in ESTRELAS:
+            cor = {"quente": T["quente"], "fria": T["fria"]}.get(tipo, T["estrela"])
+            if tipo == "cinto":
+                cor = mistura(T["estrela"], T["acento"], 0.45)
+            halo = oval(fill=T["painel"], outline="")      # brilho de fora (fraco)
+            halo2 = oval(fill=T["painel"], outline="")     # brilho de dentro
+            nucleo = oval(fill=cor, outline="")
+            self.i_estrelas.append((halo, halo2, nucleo, cor))
+        self.i_pulsos = [oval(fill=T["acento2"], outline="", state="hidden") for _ in range(6)]
+        self.i_orbita = [oval(fill=T["acento"], outline="", state="hidden") for _ in range(3)]
+        self.i_borda = c.create_oval(cx - R, cy - R, cx + R, cy + R, outline=T["borda"], width=max(1, 1.5 * s))
+        self.i_brilho = c.create_oval(cx - R + 2, cy - R + 2, cx + R - 2, cy + R - 2,
+                                      outline=T["borda"], width=max(1, 1.2 * s))
+        # legenda
+        self.i_leg_fundo = c.create_polygon(0, 0, 0, 0, 0, 0, smooth=True, fill=T["painel"], outline=T["borda"],
+                                            width=1.5, state="hidden")
+        self.i_leg1 = c.create_text(0, 0, text="", fill="#9fb0cf", anchor="n", justify="center",
+                                    font=("Segoe UI", max(8, int(9 * s))), state="hidden")
+        self.i_leg2 = c.create_text(0, 0, text="", fill="#eef4ff", anchor="n", justify="center",
+                                    font=("Segoe UI", max(8, int(10 * s))), state="hidden")
+        self._cache = {}
+        self.legenda_atual = None
+
+    def _cfg(self, item, **kw):
+        """itemconfig só quando muda (mais leve)."""
+        chave = tuple(sorted(kw.items()))
+        if self._cache.get(item) != chave:
+            self._cache[item] = chave
+            self.c.itemconfigure(item, **kw)
+
+    # ---------- janela ----------
+    def _posicionar(self):
+        area = wintypes.RECT()
+        ctypes.windll.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0)
+        self.base_x = (area.left + area.right) // 2 - self.W // 2
+        self.base_y = area.bottom - self.H - 6
+        self.root.geometry(f"{self.W}x{self.H}+{self.base_x}+{self.base_y}")
+        self.desloc_atual = 0
+
+    def _deslocar(self, dy):
+        dy = int(dy)
+        if dy != self.desloc_atual:
+            self.desloc_atual = dy
+            self.root.geometry(f"+{self.base_x}+{self.base_y + dy}")
+
+    def _mostrar(self, sim):
+        if sim:
+            self._posicionar()
+            ctypes.windll.user32.ShowWindow(self.hwnd, 4)          # mostra sem ativar
+            ctypes.windll.user32.SetWindowPos(self.hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+        else:
+            ctypes.windll.user32.ShowWindow(self.hwnd, 0)
+            self.aneis.clear()
+        self.visivel = sim
+
+    def alternar_pausa(self):
+        E.pausado = not E.pausado
+        try:
+            self.menu.entryconfig(1, label="Retomar escuta" if E.pausado else "Pausar escuta")
+        except Exception:
+            pass
+        J.log("escuta pausada" if E.pausado else "escuta retomada")
+
+    def abrir_config(self):
+        try:
+            import orion_config_ui
+            orion_config_ui.abrir(self, E)
+        except Exception as e:
+            J.log(f"erro ao abrir configurações: {e!r}")
+
+    # ---------- animação ----------
+    def _nivel_alvo(self, t, modo):
+        if modo == "ouvindo" and self.ouvido and self.ouvido.ruido is not None:
+            ruido = max(self.ouvido.ruido, 80)
+            return max(0.0, min(1.0, (self.ouvido.nivel - ruido) / (ruido * 5 + 900)))
+        if modo == "falando":
+            return 0.35 + 0.45 * abs(math.sin(t * 8.5)) * (0.6 + 0.4 * math.sin(t * 2.3)) + random.uniform(0, 0.08)
+        if modo == "pensando":
+            return 0.15 + 0.05 * math.sin(t * 3)
+        return 0.1
+
+    def quadro(self):
+        try:
+            self._quadro()
+        except Exception as e:
+            J.log(f"erro na animação: {e!r}")
+        if E.sair:
+            self.root.after(300, self.root.destroy)
+            return
+        self.root.after(33 if self.visivel else 120, self.quadro)
+
+    def _quadro(self):
+        if _PEDIDO_CONFIG.exists():          # abriram o Orion.exe de novo -> mostra as Configurações
+            try:
+                _PEDIDO_CONFIG.unlink()
+            except Exception:
+                pass
+            E.abrir_config = True
+        if E.pedir_pausa:
+            E.pedir_pausa = False
+            self.alternar_pausa()
+        if E.abrir_config:
+            E.abrir_config = False
+            self.abrir_config()
+        t = time.time()
+        modo = E.modo
+        if modo == "dormindo" and t < E.previa_ate:
+            modo = "falando"
+        ativo = modo != "dormindo"
+        if ativo and not self.visivel:
+            self._mostrar(True)
+            self.t_entrada, self.t_saida, self.pulso_feito = t, None, False
+            self.nivel = 0.0
+        if not self.visivel:
+            return
+        if ativo:
+            self.t_saida = None
+        elif self.t_saida is None:
+            self.t_saida = t
+
+        # --- entrada: sobe da barra de tarefas com um quique ---
+        p_in = min(1.0, (t - self.t_entrada) / ENTRADA)
+        e_in = ease_out_back(p_in)
+        # --- saída: afunda e some ---
+        p_out = min(1.0, (t - self.t_saida) / SAIDA) if self.t_saida else 0.0
+        if p_out >= 1.0:
+            self.root.attributes("-alpha", 0.0)
+            self._mostrar(False)
+            return
+        e_out = ease_in(p_out)
+        sobe = 46 * self.s
+        self._deslocar((1 - e_in) * sobe + e_out * sobe * 0.7)
+        self.root.attributes("-alpha", round(min(1.0, p_in * 2.2) * (1 - e_out), 2))
+        respira = 1 + 0.02 * math.sin(t * 2.4)                      # pulsando devagar
+        self.escala = max(0.3, (0.45 + 0.55 * e_in) * (1 - 0.3 * e_out) * respira)
+
+        # pulso de luz quando termina de chegar
+        if p_in >= 1.0 and not self.pulso_feito:
+            self.pulso_feito = True
+            self.aneis += [t, t - 0.18, t - 0.36]
+            self.nivel = max(self.nivel, 0.9)
+
+        alvo = self._nivel_alvo(t, modo if ativo else "dormindo")
+        self.nivel += (alvo - self.nivel) * (0.35 if alvo > self.nivel else 0.12)
+        self.desenhar(t, modo if ativo else "dormindo")
+
+    def desenhar(self, t, modo):
+        c, s, cx, cy, T, n = self.c, self.s, self.cx, self.cy, self.T, self.nivel
+        R = self.R * self.escala
+        c.coords(self.i_painel, cx - R, cy - R, cx + R, cy + R)
+        c.coords(self.i_borda, cx - R, cy - R, cx + R, cy + R)
+        c.coords(self.i_brilho, cx - R + 2, cy - R + 2, cx + R - 2, cy + R - 2)
+
+        # nebulosa respirando
+        for k, item in enumerate(self.i_neb):
+            rr = R * (0.62 - k * 0.12) * (1 + 0.04 * math.sin(t * 0.7 + k))
+            ox = R * 0.18 * math.sin(t * 0.21 + k * 2.1)
+            oy = R * 0.14 * math.cos(t * 0.17 + k * 1.3)
+            c.coords(item, cx + ox - rr, cy + oy - rr, cx + ox + rr, cy + oy + rr)
+
+        # estrelas de fundo piscando
+        for item, ang, dist, fase, tam in self.fundo:
+            x, y = cx + math.cos(ang) * dist * R, cy + math.sin(ang) * dist * R
+            brilho = 0.25 + 0.35 * (0.5 + 0.5 * math.sin(t * 1.7 * tam + fase))
+            r0 = 0.7 * s * tam
+            c.coords(item, x - r0, y - r0, x + r0, y + r0)
+            self._cfg(item, fill=mistura(T["painel"], T["estrela"], round(brilho, 2)))
+
+        # constelação (gira devagar; rápido quando pensa)
+        self.rot += (0.9 if modo == "pensando" else 0.05) * 0.033
+        cr, sr = math.cos(self.rot), math.sin(self.rot)
+        esc = R * 0.68
+        pts = [(cx + (x * cr - y * sr) * esc, cy + (x * sr + y * cr) * esc) for x, y, _, _ in ESTRELAS]
+
+        cor_linha = mistura(T["linha"], T["acento"], round(n * 0.9, 2))
+        for item, (a, b) in zip(self.i_linhas, LINHAS):
+            c.coords(item, *pts[a], *pts[b])
+            self._cfg(item, fill=cor_linha)
+
+        fundo_neb = mistura(T["painel"], T["neb"][1], 0.5)
+        for k, ((halo, halo2, nucleo, cor), (x, y), (_, _, tam, tipo)) in enumerate(zip(self.i_estrelas, pts, ESTRELAS)):
+            pisca = 0.5 + 0.5 * math.sin(t * 2.3 + k * 1.7)
+            forca = n * (1.0 if tipo == "cinto" else 0.55)          # o cinto reage mais à voz
+            r0 = tam * s * (0.85 + 0.3 * forca)
+            r1 = r0 * (1.7 + 0.3 * pisca + 0.8 * forca)
+            r2 = r0 * (2.2 + 0.3 * pisca + 1.3 * forca)
+            c.coords(halo, x - r2, y - r2, x + r2, y + r2)
+            c.coords(halo2, x - r1, y - r1, x + r1, y + r1)
+            c.coords(nucleo, x - r0, y - r0, x + r0, y + r0)
+            self._cfg(halo, fill=mistura(fundo_neb, cor, round(0.10 + 0.12 * forca + 0.04 * pisca, 2)))
+            self._cfg(halo2, fill=mistura(fundo_neb, cor, round(0.28 + 0.22 * forca + 0.06 * pisca, 2)))
+
+        # ondas de sonar saindo do centro (sua voz / a voz dele)
+        if modo in ("ouvindo", "falando") and n > (0.22 if modo == "ouvindo" else 0.5) and t - self.ultimo_anel > 0.28:
+            self.aneis.append(t)
+            self.ultimo_anel = t
+        self.aneis = sorted(b for b in self.aneis if t - b < 1.2)[-len(self.i_aneis):]
+        for k, item in enumerate(self.i_aneis):
+            if k < len(self.aneis):
+                idade = (t - self.aneis[k]) / 1.2
+                rr = R * (0.3 + 0.68 * idade)
+                c.coords(item, cx - rr, cy - rr, cx + rr, cy + rr)
+                self._cfg(item, state="normal", outline=mistura(T["acento"], T["painel"], round(idade ** 0.8, 2)))
+            else:
+                self._cfg(item, state="hidden")
+
+        # pulsos de luz correndo pelas linhas quando ele fala
+        for k, item in enumerate(self.i_pulsos):
+            if modo == "falando":
+                a, b = LINHAS[(k * 3) % len(LINHAS)]
+                f = (t * 0.8 + k * 0.37) % 1.0
+                x = pts[a][0] + (pts[b][0] - pts[a][0]) * f
+                y = pts[a][1] + (pts[b][1] - pts[a][1]) * f
+                rp = 1.7 * s
+                c.coords(item, x - rp, y - rp, x + rp, y + rp)
+                self._cfg(item, state="normal")
+            else:
+                self._cfg(item, state="hidden")
+
+        # luas orbitando quando está pensando
+        for k, item in enumerate(self.i_orbita):
+            if modo == "pensando":
+                ang = t * 2.6 + k * 2.094
+                x, y = cx + math.cos(ang) * R * 0.88, cy + math.sin(ang) * R * 0.88
+                ro = (2.2 - k * 0.4) * s
+                c.coords(item, x - ro, y - ro, x + ro, y + ro)
+                self._cfg(item, state="normal")
+            else:
+                self._cfg(item, state="hidden")
+
+        self._cfg(self.i_brilho, outline=mistura(T["borda"], T["acento"], round(0.15 + n * 0.85, 2)))
+        self._legenda(modo)
+
+    def _legenda(self, modo):
+        c = self.c
+        l1, l2 = "", ""
+        if config.MOSTRAR_LEGENDA:
+            if E.voce and E.voce != "…":
+                l1 = E.voce
+            if E.resposta:
+                l2 = E.resposta
+            if not l1 and not l2 and modo == "ouvindo":
+                l1 = "Pode falar…"
+        l1 = l1 if len(l1) <= 120 else l1[:117] + "…"
+        l2 = l2 if len(l2) <= 180 else l2[:177] + "…"
+        if (l1, l2) == self.legenda_atual:
+            return
+        self.legenda_atual = (l1, l2)
+        if not l1 and not l2:
+            for i in (self.i_leg_fundo, self.i_leg1, self.i_leg2):
+                self._cfg(i, state="hidden")
+            return
+        largura = self.W - 24
+        topo = self.cy + self.R + 10
+        y = topo + 9
+        for item, texto in ((self.i_leg1, l1), (self.i_leg2, l2)):
+            if texto:
+                c.coords(item, self.cx, y)
+                c.itemconfigure(item, text=texto, width=largura - 24)
+                self._cfg(item, state="normal")
+                caixa = c.bbox(item)
+                y = (caixa[3] if caixa else y + 18) + 4
+            else:
+                c.itemconfigure(item, text="")
+                self._cfg(item, state="hidden")
+        fundo = min(y + 6, self.H - 2)
+        x1, x2, r = 12, self.W - 12, 14
+        pts = [x1 + r, topo, x2 - r, topo, x2, topo, x2, topo + r, x2, fundo - r, x2, fundo,
+               x2 - r, fundo, x1 + r, fundo, x1, fundo, x1, fundo - r, x1, topo + r, x1, topo]
+        c.coords(self.i_leg_fundo, *pts)
+        self._cfg(self.i_leg_fundo, state="normal")
+
+    def reconstruir(self):
+        """Depois de mudar tema/tamanho nas Configurações."""
+        self.construir()
+        if self.bandeja:
+            try:
+                self.bandeja.icon = icone_imagem()
+            except Exception:
+                pass
+
+
+# ============================================================
+#  ÍCONE PERTO DO RELÓGIO
+# ============================================================
+def iniciar_bandeja():
+    try:
+        import pystray
+        img = icone_imagem()
+    except Exception:
+        J.log("ícone da bandeja indisponível (pystray/pillow não instalados)")
+        return None
+
+    def chamar(icon, item):
+        E.chamado = True
+
+    def configs(icon, item):
+        E.abrir_config = True
+
+    def pausar(icon, item):
+        E.pedir_pausa = True
+
+    def sair(icon, item):
+        E.sair = True
+        icon.stop()
+
+    menu = pystray.Menu(
+        pystray.MenuItem("Falar com o Orion", chamar, default=True),
+        pystray.MenuItem("Configurações", configs),
+        pystray.MenuItem(lambda i: "Retomar escuta" if E.pausado else "Pausar escuta", pausar),
+        pystray.Menu.SEPARATOR,
+        pystray.MenuItem("Sair", sair),
+    )
+    icone = pystray.Icon("orion", img, "Orion", menu)
+    threading.Thread(target=icone.run, daemon=True).start()
+    return icone
+
+
+# ============================================================
+def _corrigir_atalho_inicio():
+    """Se 'Abrir com o Windows' estava ligado na versão antiga, aponta o atalho para o Orion.exe."""
+    try:
+        import orion_config_ui
+        if orion_config_ui.iniciar_com_windows_ativo():
+            orion_config_ui.definir_iniciar_com_windows(True)
+            J.log("atalho de inicialização atualizado para o Orion.exe")
+    except Exception as e:
+        J.log(f"não consegui atualizar o atalho de inicialização: {e!r}")
+
+
+if __name__ == "__main__":
+    if J.CAMINHOS.MIGROU:
+        J.log("pasta reorganizada (app/, dados/, ferramentas/); arquivos velhos em _versao_antiga/")
+        threading.Thread(target=_corrigir_atalho_inicio, daemon=True).start()
+    APP = App()
+    APP.bandeja = iniciar_bandeja()
+    threading.Thread(target=loop_voz, daemon=True).start()
+    try:
+        APP.root.mainloop()
+    finally:
+        J.log("app encerrado")
+        try:
+            if APP.bandeja:
+                APP.bandeja.stop()
+        except Exception:
+            pass
+        try:
+            ARQ_PID.unlink()
+        except Exception:
+            pass
+        os._exit(0)

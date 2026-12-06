@@ -1,0 +1,6 @@
+sounddevice
+pyautogui
+edge-tts
+pystray
+pillow
+vosk
