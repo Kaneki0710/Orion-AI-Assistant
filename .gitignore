@@ -1,0 +1,19 @@
+# Dados pessoais de cada usuário (chaves de API, memória, histórico, log, configurações)
+dados/
+chave*.txt
+memoria.json
+historico.json
+configuracoes.json
+pastas_extras.json
+orion_log*.txt
+orion.pid
+*.pedido
+
+# Versão antiga migrada e caches
+_versao_antiga/
+__pycache__/
+*.pyc
+
+# Builds
+*.zip
+/Orion.exe
