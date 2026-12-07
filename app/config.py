@@ -12,12 +12,13 @@ SEU_NOME = ""  # ex: "Ana" — se deixar vazio, ele te chama de "senhor"
 # Modelos de IA, em ordem de preferência. Quando um bate o limite grátis,
 # ele pula para o próximo na hora (cada modelo tem o próprio limite).
 # Os do Gemini só funcionam se você criar o arquivo chave_gemini.txt.
+# ordem de uso: primeiro os do Groq (respondem em 1-2 s), depois a reserva do Gemini (mais lenta e às vezes lotada)
 MODELOS = [
     ("groq", "openai/gpt-oss-120b"),
-    ("gemini", "gemini-3.6-flash"),
     ("groq", "qwen/qwen3.8-27b"),
-    ("gemini", "gemini-3.5-flash-lite"),
     ("groq", "openai/gpt-oss-20b"),
+    ("gemini", "gemini-3.5-flash-lite"),
+    ("gemini", "gemini-3.6-flash"),
 ]
 MODELO_VOZ = "whisper-large-v3-turbo"   # fala -> texto
 

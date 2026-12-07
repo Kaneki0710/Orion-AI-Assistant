@@ -288,6 +288,7 @@ def prompt_sistema(grupos=None):
         f"Fale pt-BR, curto (1-2 frases), sem markdown/emojis: vira voz. {EXTRAS.texto_personalidade()} Agora: {agora}.",
         f"Memória do usuário: {fatos}",
         "Regras: fato pessoal duradouro ou \"lembra que\" -> salvar_memoria. Faça TODAS as ações pedidas na frase. "
+        "NUNCA diga que fez algo se a ferramenta respondeu que não conseguiu: fale o que deu errado. "
         "Perguntas: responda você mesmo; se for atual ou incerto, buscar_na_internet. Ferramenta que pede confirmação: "
         "fale a pergunta que ela devolver e espere o sim na próxima fala; \"NÃO FEITO\" -> pergunte antes de repetir. "
         "Não fale caminhos inteiros.",
@@ -528,7 +529,28 @@ def _achar_janela(nome):
         for j in lista:
             if c in _compacto(j[2]) or c in _compacto(j[1]):
                 return j
+    # nome parecido (o Whisper escreve "eterno" para Eternum, "discórdia" para Discord...)
+    if len(c) >= 4:
+        import difflib
+        melhor, nota = None, 0.0
+        for j in lista:
+            for nome in [j[2], *_normalizar(j[1]).split()]:
+                n = _compacto(nome)
+                if len(n) < 3:
+                    continue
+                r = difflib.SequenceMatcher(None, c, n).ratio()
+                if n[:4] == c[:4]:
+                    r += 0.1                      # começa igual: bem provável que seja ele
+                if r > nota:
+                    melhor, nota = j, r
+        if nota >= 0.72:
+            log(f"janela parecida: '{nome_original_log(alvo)}' -> {melhor[2]} ({nota:.2f})")
+            return melhor
     return None
+
+
+def nome_original_log(t):
+    return str(t)[:40]
 
 
 def listar_janelas():
