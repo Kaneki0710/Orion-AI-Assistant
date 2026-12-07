@@ -4,7 +4,6 @@
 // - Atalhos (Menu Iniciar, Área de Trabalho, abrir com o Windows)
 // - Registra em Configurações > Aplicativos, com desinstalador
 // Os arquivos do Orion vão grudados no final deste .exe (ver build_instalador.py).
-#define WIN32_LEAN_AND_MEAN
 #include <initguid.h>
 #include <windows.h>
 #include <shlobj.h>
@@ -14,6 +13,8 @@
 #include <knownfolders.h>
 #include <wchar.h>
 #include <stdio.h>
+#include <shlwapi.h>
+#include <gdiplus.h>
 
 #ifndef VERSAO
 #define VERSAO L"0.0.0"
@@ -24,8 +25,11 @@
 
 enum { ID_PASTA = 101, ID_PROCURAR, ID_DESKTOP, ID_INICIO, ID_ABRIR, ID_INSTALAR, ID_CANCELAR };
 
-static HWND hJan, hPasta, hDesk, hInicio, hAbrir, hStatus, hPython, hInstalar, hCancelar, hProcurar, hBarra;
-static HFONT fNormal, fTitulo, fPequena;
+static HWND hJan;
+// estado da tela (tudo é desenhado à mão, sem controles do Windows)
+static wchar_t g_pasta[MAX_PATH * 2], g_status[300], g_python[MAX_PATH * 3], g_exe[MAX_PATH * 2], g_dirpasta[MAX_PATH * 2];
+static int g_desk = 1, g_inicio = 0, g_abrir = 1, g_progresso = -1, g_ocupado = 0, g_fim = 0, g_python_ok = 0;
+static void repintar(void);
 static int dpi = 96;
 static wchar_t pythonAchado[MAX_PATH * 2];
 static int atualizacao = 0;
@@ -67,9 +71,10 @@ static int achar_python(wchar_t *saida) {
 
 static void atualizar_status_python(void) {
     wchar_t txt[MAX_PATH * 3];
-    if (achar_python(pythonAchado)) swprintf(txt, MAX_PATH * 3, L"\u2714  Python encontrado: %ls", pythonAchado);
-    else { pythonAchado[0] = 0; wcscpy(txt, L"\u26A0  Python n\u00e3o encontrado \u2014 vou oferecer instalar ao clicar em Instalar."); }
-    SetWindowTextW(hPython, txt);
+    if (achar_python(pythonAchado)) { swprintf(txt, MAX_PATH * 3, L"Python encontrado: %ls", pythonAchado); g_python_ok = 1; }
+    else { pythonAchado[0] = 0; g_python_ok = 0; wcscpy(txt, L"Python n\u00e3o encontrado \u2014 vou oferecer instalar ao clicar em Instalar."); }
+    wcscpy(g_python, txt);
+    if (hJan) repintar();
 }
 
 static int rodar_e_esperar(wchar_t *linha, DWORD flags) {
@@ -101,7 +106,8 @@ static int garantir_python(void) {
         ShellExecuteW(hJan, L"open", L"https://www.python.org/downloads/", NULL, NULL, SW_SHOWNORMAL);
         return 1;
     }
-    SetWindowTextW(hStatus, L"Instalando o Python (abre uma janela, pode demorar alguns minutos)...");
+    wcscpy(g_status, L"Instalando o Python (abre uma janela, pode demorar alguns minutos)...");
+    g_progresso = 5; repintar();
     wchar_t cmd[] = L"winget install -e --id Python.Python.3.12 --scope user --accept-package-agreements --accept-source-agreements";
     int codigo = rodar_e_esperar(cmd, CREATE_NEW_CONSOLE);
     if (codigo == -1) {
@@ -283,65 +289,58 @@ static void apagar(const wchar_t *caminho) {
 }
 
 // ---------------- instalar ----------------
+static void passo(int pct, const wchar_t *txt) { g_progresso = pct; if (txt) wcscpy(g_status, txt); repintar(); }
+
 static void instalar(void) {
+    if (g_ocupado || g_fim) return;
     wchar_t pasta[MAX_PATH * 2], erro[MAX_PATH * 3] = L"", t[MAX_PATH * 2], dir[MAX_PATH * 2];
-    GetWindowTextW(hPasta, pasta, MAX_PATH * 2);
+    wcscpy(pasta, g_pasta);
     size_t L = wcslen(pasta);
     while (L > 3 && (pasta[L - 1] == L'\\' || pasta[L - 1] == L'/')) pasta[--L] = 0;
-    if (L < 3) { MessageBoxW(hJan, L"Escolha uma pasta de instala\u00e7\u00e3o.", NOME, MB_ICONWARNING); return; }
-    if (!garantir_python()) return;
+    if (L < 3) { MessageBoxW(hJan, L"Escolha uma pasta de instalação.", NOME, MB_ICONWARNING); return; }
+    g_ocupado = 1;
+    repintar();
+    if (!garantir_python()) { g_ocupado = 0; g_progresso = -1; g_status[0] = 0; repintar(); return; }
 
-    EnableWindow(hInstalar, FALSE);
-    EnableWindow(hCancelar, FALSE);
-    EnableWindow(hProcurar, FALSE);
-    SendMessageW(hBarra, PBM_SETPOS, 10, 0);
-    SetWindowTextW(hStatus, L"Fechando o Orion (se estiver aberto)...");
+    passo(10, L"Fechando o Orion (se estiver aberto)...");
     fechar_orion(pasta);
-    SendMessageW(hBarra, PBM_SETPOS, 25, 0);
-    SetWindowTextW(hStatus, L"Copiando os arquivos...");
+    passo(25, L"Copiando os arquivos...");
     SHCreateDirectoryExW(NULL, pasta, NULL);
     if (!extrair(pasta, erro)) {
         if (!erro[0]) wcscpy(erro, L"O instalador parece estar corrompido. Baixe de novo.");
         MessageBoxW(hJan, erro, L"Erro ao instalar", MB_ICONERROR);
-        EnableWindow(hInstalar, TRUE); EnableWindow(hCancelar, TRUE); EnableWindow(hProcurar, TRUE);
+        g_ocupado = 0; g_progresso = -1; g_status[0] = 0; repintar();
         return;
     }
-    SendMessageW(hBarra, PBM_SETPOS, 70, 0);
+    passo(70, L"Criando atalhos...");
     // desinstalador = cópia deste .exe
     wchar_t eu[MAX_PATH];
     GetModuleFileNameW(NULL, eu, MAX_PATH);
     swprintf(t, MAX_PATH * 2, L"%ls\\Desinstalar.exe", pasta);
     if (_wcsicmp(eu, t) != 0) CopyFileW(eu, t, FALSE);
 
-    SetWindowTextW(hStatus, L"Criando atalhos...");
-    wchar_t exe[MAX_PATH * 2];
-    swprintf(exe, MAX_PATH * 2, L"%ls\\Orion.exe", pasta);
+    swprintf(g_exe, MAX_PATH * 2, L"%ls\\Orion.exe", pasta);
+    wcscpy(g_dirpasta, pasta);
     caminho_conhecido(&FOLDERID_Programs, NOME L".lnk", dir);
-    if (dir[0]) criar_atalho(dir, exe, pasta);
+    if (dir[0]) criar_atalho(dir, g_exe, pasta);
     caminho_conhecido(&FOLDERID_Desktop, NOME L".lnk", dir);
     if (dir[0]) {
-        if (SendMessageW(hDesk, BM_GETCHECK, 0, 0) == BST_CHECKED) criar_atalho(dir, exe, pasta);
+        if (g_desk) criar_atalho(dir, g_exe, pasta);
         else DeleteFileW(dir);
     }
     caminho_conhecido(&FOLDERID_Startup, L"Orion.lnk", dir);   // mesmo nome que as Configurações do Orion usam
     if (dir[0]) {
-        if (SendMessageW(hInicio, BM_GETCHECK, 0, 0) == BST_CHECKED) criar_atalho(dir, exe, pasta);
+        if (g_inicio) criar_atalho(dir, g_exe, pasta);
         else DeleteFileW(dir);
     }
-    SendMessageW(hBarra, PBM_SETPOS, 90, 0);
+    passo(90, L"Registrando em Aplicativos...");
     registrar(pasta);
-    SendMessageW(hBarra, PBM_SETPOS, 100, 0);
-    SetWindowTextW(hStatus, atualizacao ? L"Atualizado! Seus dados foram mantidos." : L"Instalado!");
-
-    int abrir = SendMessageW(hAbrir, BM_GETCHECK, 0, 0) == BST_CHECKED;
-    MessageBoxW(hJan, atualizacao
-        ? L"Orion atualizado com sucesso!\n\nSuas chaves, mem\u00f3ria e configura\u00e7\u00f5es foram mantidas."
-        : L"Orion instalado com sucesso!\n\nNa primeira vez ele instala o que precisa (abre uma janela preta, \u00e9 s\u00f3 esperar).\n"
-          L"Depois coloque sua chave gr\u00e1tis do Groq em Configura\u00e7\u00f5es \u2192 Chaves de API\n"
-          L"(pegue em console.groq.com/keys).\n\nPara chamar: \"Hey Orion\".",
-        NOME, MB_ICONINFORMATION);
-    if (abrir) ShellExecuteW(NULL, L"open", exe, NULL, pasta, SW_SHOWNORMAL);
-    DestroyWindow(hJan);
+    passo(100, L"Pronto!");
+    Sleep(250);
+    g_ocupado = 0;
+    g_fim = 1;
+    if (g_abrir) ShellExecuteW(NULL, L"open", g_exe, NULL, pasta, SW_SHOWNORMAL);
+    repintar();
 }
 
 // ---------------- desinstalar ----------------
@@ -384,7 +383,221 @@ static int desinstalar(void) {
     return 0;
 }
 
-// ---------------- janela ----------------
+// ---------------- janela (desenhada à mão com GDI+, sem controles do Windows) ----------------
+// Cores (ARGB) iguais às das Configurações do Orion
+#define C_FUNDO     0xFF0E1117
+#define C_LATERAL   0xFF0A0D12
+#define C_CARTAO    0xFF161B24
+#define C_HOVER     0xFF1C2230
+#define C_BORDA     0xFF232B38
+#define C_CONTROLE  0xFF222A37
+#define C_TEXTO     0xFFF2F5FA
+#define C_TEXTO2    0xFFB9C2D0
+#define C_TEXTO3    0xFF7D889A
+#define C_ACENTO    0xFF8FD3FF
+#define C_ACENTO2   0xFFF6C177
+#define C_OK        0xFF4ADE80
+#define C_AVISO     0xFFE8B04A
+
+enum { A_ALTERAR, A_DESK, A_INICIO, A_ABRIR, A_CANCELAR, A_INSTALAR, A_ABRIR_ORION, A_FECHAR, N_ALVOS };
+static RECT alvo[N_ALVOS];
+static int alvo_ativo[N_ALVOS];
+static int hover = -1;
+static ULONG_PTR gdiToken;
+static GpBitmap *banner = NULL;
+static IStream *bannerStream = NULL;
+static GpFontFamily *famTexto = NULL, *famTitulo = NULL;
+
+#define LARG 680
+#define ALT  500
+
+static void repintar(void) {
+    if (hJan) RedrawWindow(hJan, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+}
+
+// ---- formas arredondadas e texto ----
+static GpPath *caminho_arred(float x, float y, float w, float h, float r) {
+    GpPath *p = NULL;
+    GdipCreatePath(FillModeAlternate, &p);
+    float d = r * 2;
+    if (d > w) d = w;
+    if (d > h) d = h;
+    GdipAddPathArc(p, x, y, d, d, 180, 90);
+    GdipAddPathArc(p, x + w - d, y, d, d, 270, 90);
+    GdipAddPathArc(p, x + w - d, y + h - d, d, d, 0, 90);
+    GdipAddPathArc(p, x, y + h - d, d, d, 90, 90);
+    GdipClosePathFigure(p);
+    return p;
+}
+
+static void encher(GpGraphics *g, float x, float y, float w, float h, float r, ARGB cor) {
+    GpPath *p = caminho_arred(x, y, w, h, r);
+    GpSolidFill *b = NULL;
+    GdipCreateSolidFill(cor, &b);
+    GdipFillPath(g, (GpBrush *)b, p);
+    GdipDeleteBrush((GpBrush *)b);
+    GdipDeletePath(p);
+}
+
+static void contornar(GpGraphics *g, float x, float y, float w, float h, float r, ARGB cor, float esp) {
+    GpPath *p = caminho_arred(x, y, w, h, r);
+    GpPen *c = NULL;
+    GdipCreatePen1(cor, esp, UnitPixel, &c);
+    GdipDrawPath(g, c, p);
+    GdipDeletePen(c);
+    GdipDeletePath(p);
+}
+
+static void circulo(GpGraphics *g, float cx, float cy, float r, ARGB cor) {
+    GpSolidFill *b = NULL;
+    GdipCreateSolidFill(cor, &b);
+    GdipFillEllipse(g, (GpBrush *)b, cx - r, cy - r, r * 2, r * 2);
+    GdipDeleteBrush((GpBrush *)b);
+}
+
+// alinh: 0 = esquerda, 1 = centro, 2 = direita.  reticencias: corta caminhos longos no meio ("C:\...\pasta")
+static void texto(GpGraphics *g, const wchar_t *t, float x, float y, float w, float h, float tam, int negrito,
+                  ARGB cor, int alinh, int reticencias) {
+    GpFont *f = NULL;
+    GdipCreateFont(negrito ? famTitulo : famTexto, (REAL)S((int)tam), negrito ? FontStyleBold : FontStyleRegular,
+                   UnitPixel, &f);
+    GpStringFormat *fmt = NULL;
+    GdipCreateStringFormat(StringFormatFlagsNoWrap, LANG_NEUTRAL, &fmt);
+    GdipSetStringFormatAlign(fmt, alinh == 1 ? StringAlignmentCenter : alinh == 2 ? StringAlignmentFar : StringAlignmentNear);
+    GdipSetStringFormatLineAlign(fmt, StringAlignmentCenter);
+    GdipSetStringFormatTrimming(fmt, reticencias ? StringTrimmingEllipsisPath : StringTrimmingEllipsisCharacter);
+    GpSolidFill *b = NULL;
+    GdipCreateSolidFill(cor, &b);
+    RectF r = { (REAL)S((int)x), (REAL)S((int)y), (REAL)S((int)w), (REAL)S((int)h) };
+    GdipDrawString(g, t, -1, f, &r, fmt, (GpBrush *)b);
+    GdipDeleteBrush((GpBrush *)b);
+    GdipDeleteStringFormat(fmt);
+    GdipDeleteFont(f);
+}
+
+// coordenadas lógicas (96 dpi) -> pixels
+static float P(float v) { return (float)S((int)(v + 0.5f)); }
+
+static void def_alvo(int id, int x, int y, int w, int h, int ativo) {
+    alvo[id].left = S(x); alvo[id].top = S(y); alvo[id].right = S(x + w); alvo[id].bottom = S(y + h);
+    alvo_ativo[id] = ativo;
+}
+
+static void botao(GpGraphics *g, int id, int x, int y, int w, int h, const wchar_t *t, int principal) {
+    int hv = hover == id;
+    ARGB fundo = principal ? (hv ? 0xFFB3E2FF : C_ACENTO) : (hv ? C_HOVER : C_CONTROLE);
+    encher(g, P(x), P(y), P(w), P(h), P(10), fundo);
+    if (!principal) contornar(g, P(x) + 0.5f, P(y) + 0.5f, P(w) - 1, P(h) - 1, P(10), C_BORDA, 1);
+    texto(g, t, x, y, w, h, 14, principal, principal ? 0xFF06121C : C_TEXTO, 1, 0);
+    def_alvo(id, x, y, w, h, 1);
+}
+
+static void interruptor(GpGraphics *g, int id, int x, int y, int ligado, const wchar_t *rotulo) {
+    int hv = hover == id;
+    if (ligado) {
+        encher(g, P(x), P(y), P(40), P(22), P(11), hv ? 0xFFB3E2FF : C_ACENTO);
+        circulo(g, P(x + 29), P(y + 11), P(6), C_FUNDO);
+    } else {
+        encher(g, P(x), P(y), P(40), P(22), P(11), hv ? C_HOVER : C_CONTROLE);
+        contornar(g, P(x) + 0.5f, P(y) + 0.5f, P(40) - 1, P(22) - 1, P(11), C_TEXTO3, P(1));
+        circulo(g, P(x + 11), P(y + 11), P(5), C_TEXTO2);
+    }
+    texto(g, rotulo, x + 54, y - 2, 500, 26, 14, 0, hv ? C_TEXTO : C_TEXTO2, 0, 0);
+    def_alvo(id, x, y - 4, 560, 30, !g_ocupado);
+}
+
+static void desenhar(HDC dc, int W, int H) {
+    GpGraphics *g = NULL;
+    GdipCreateFromHDC(dc, &g);
+    GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+    GdipSetTextRenderingHint(g, TextRenderingHintClearTypeGridFit);
+    GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
+    GdipSetPixelOffsetMode(g, PixelOffsetModeHalf);
+    GdipGraphicsClear(g, C_FUNDO);
+    for (int i = 0; i < N_ALVOS; i++) alvo_ativo[i] = 0;
+
+    // faixa do topo: arte da galáxia (gerada pelo build) + nome e versão
+    if (banner) GdipDrawImageRectI(g, (GpImage *)banner, 0, 0, W, S(180));
+    texto(g, NOME, 34, 52, 520, 40, 28, 1, C_TEXTO, 0, 0);
+    texto(g, atualizacao ? L"Atualiza\u00e7\u00e3o  \u00b7  suas chaves, mem\u00f3ria e configura\u00e7\u00f5es ficam como est\u00e3o"
+                         : L"Assistente de voz para o Windows  \u00b7  \"Hey Orion\"",
+          35, 92, 560, 24, 13, 0, C_TEXTO2, 0, 0);
+    // selo da versão
+    encher(g, P(36), P(126), P(112), P(24), P(12), 0x3A8FD3FF);
+    texto(g, L"v" VERSAO, 36, 126, 112, 24, 12, 1, C_ACENTO, 1, 0);
+
+    if (!g_fim) {
+        // pasta
+        texto(g, L"PASTA DE INSTALA\u00c7\u00c3O", 24, 194, 400, 20, 11, 1, C_TEXTO3, 0, 0);
+        encher(g, P(24), P(218), P(632), P(44), P(12), C_CARTAO);
+        contornar(g, P(24) + 0.5f, P(218) + 0.5f, P(632) - 1, P(44) - 1, P(12), C_BORDA, 1);
+        texto(g, g_pasta, 40, 218, 500, 44, 13, 0, C_TEXTO, 0, 1);
+        if (!g_ocupado) botao(g, A_ALTERAR, 556, 224, 92, 32, L"Alterar", 0);
+
+        // opções
+        interruptor(g, A_DESK, 26, 284, g_desk, L"Criar atalho na \u00c1rea de Trabalho");
+        interruptor(g, A_INICIO, 26, 320, g_inicio, L"Abrir o Orion junto com o Windows");
+        interruptor(g, A_ABRIR, 26, 356, g_abrir, L"Abrir o Orion quando terminar");
+
+        // Python
+        circulo(g, P(31), P(404), P(4), g_python_ok ? C_OK : C_AVISO);
+        texto(g, g_python, 42, 393, 610, 22, 12, 0, C_TEXTO3, 0, 1);
+
+        // rodapé
+        GpPen *linha = NULL;
+        GdipCreatePen1(C_BORDA, 1, UnitPixel, &linha);
+        GdipDrawLine(g, linha, 0, P(426), (REAL)W, P(426));
+        GdipDeletePen(linha);
+        if (g_progresso >= 0) {
+            texto(g, g_status, 24, 440, 400, 20, 12, 0, C_TEXTO2, 0, 0);
+            encher(g, P(24), P(466), P(400), P(6), P(3), C_CONTROLE);
+            float w = P(400) * (g_progresso / 100.0f);
+            if (w > P(6)) {
+                GpLineGradient *gr = NULL;
+                PointF a = { P(24), 0 }, b = { P(24) + w, 0 };
+                GdipCreateLineBrush(&a, &b, C_ACENTO, C_ACENTO2, WrapModeTileFlipX, &gr);
+                GpPath *p = caminho_arred(P(24), P(466), w, P(6), P(3));
+                GdipFillPath(g, (GpBrush *)gr, p);
+                GdipDeletePath(p);
+                GdipDeleteBrush((GpBrush *)gr);
+            }
+        }
+        if (!g_ocupado) {
+            botao(g, A_CANCELAR, 440, 444, 100, 38, L"Cancelar", 0);
+            botao(g, A_INSTALAR, 552, 444, 104, 38, atualizacao ? L"Atualizar" : L"Instalar", 1);
+        }
+    } else {
+        // tela final
+        circulo(g, P(340), P(262), P(36), C_ACENTO);
+        GpPen *v = NULL;
+        GdipCreatePen1(0xFF06121C, P(5), UnitPixel, &v);
+        GdipSetPenStartCap(v, LineCapRound);
+        GdipSetPenEndCap(v, LineCapRound);
+        GdipSetPenLineJoin(v, LineJoinRound);
+        PointF pts[3] = { { P(324), P(263) }, { P(336), P(275) }, { P(358), P(250) } };
+        GdipDrawLines(g, v, pts, 3);
+        GdipDeletePen(v);
+        texto(g, atualizacao ? L"Orion atualizado!" : L"Tudo pronto!", 0, 312, LARG, 40, 24, 1, C_TEXTO, 1, 0);
+        texto(g, g_abrir ? L"O Orion est\u00e1 abrindo. Na primeira vez ele prepara o que precisa (leva um minutinho)."
+                         : L"Abra o Orion pelo Menu Iniciar ou pelo bot\u00e3o abaixo.",
+              0, 352, LARG, 22, 13, 0, C_TEXTO2, 1, 0);
+        texto(g, L"Depois \u00e9 s\u00f3 dizer: \"Hey Orion\".", 0, 376, LARG, 22, 13, 0, C_TEXTO3, 1, 0);
+        if (g_abrir) botao(g, A_FECHAR, 290, 430, 100, 38, L"Concluir", 1);
+        else {
+            botao(g, A_ABRIR_ORION, 220, 430, 136, 38, L"Abrir o Orion", 1);
+            botao(g, A_FECHAR, 366, 430, 96, 38, L"Fechar", 0);
+        }
+    }
+    GdipDeleteGraphics(g);
+}
+
+static int alvo_em(int x, int y) {
+    POINT p = { x, y };
+    for (int i = 0; i < N_ALVOS; i++)
+        if (alvo_ativo[i] && PtInRect(&alvo[i], p)) return i;
+    return -1;
+}
+
 static void procurar_pasta(void) {
     IFileOpenDialog *d = NULL;
     if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_ALL, &IID_IFileOpenDialog, (void **)&d))) return;
@@ -397,38 +610,79 @@ static void procurar_pasta(void) {
         if (SUCCEEDED(d->lpVtbl->GetResult(d, &it))) {
             PWSTR p = NULL;
             if (SUCCEEDED(it->lpVtbl->GetDisplayName(it, SIGDN_FILESYSPATH, &p))) {
-                wchar_t final[MAX_PATH * 2];
                 // pasta que já tem o Orion = atualizar ali; senão cria a subpasta "Orion AI Assistant"
-                if (parece_orion(p)) wcscpy(final, p);
-                else swprintf(final, MAX_PATH * 2, L"%ls\\%ls", p, NOME);
-                SetWindowTextW(hPasta, final);
+                if (parece_orion(p)) wcscpy(g_pasta, p);
+                else swprintf(g_pasta, MAX_PATH * 2, L"%ls\\%ls", p, NOME);
                 CoTaskMemFree(p);
             }
             it->lpVtbl->Release(it);
         }
     }
     d->lpVtbl->Release(d);
+    repintar();
 }
 
-static HWND controle(const wchar_t *classe, const wchar_t *texto, DWORD estilo, int x, int y, int w, int h, int id, HFONT f) {
-    HWND c = CreateWindowExW(0, classe, texto, WS_CHILD | WS_VISIBLE | estilo, S(x), S(y), S(w), S(h),
-                             hJan, (HMENU)(INT_PTR)id, GetModuleHandleW(NULL), NULL);
-    SendMessageW(c, WM_SETFONT, (WPARAM)f, TRUE);
-    return c;
+static void clicar(int id) {
+    switch (id) {
+    case A_ALTERAR: if (!g_ocupado) procurar_pasta(); break;
+    case A_DESK: g_desk = !g_desk; repintar(); break;
+    case A_INICIO: g_inicio = !g_inicio; repintar(); break;
+    case A_ABRIR: g_abrir = !g_abrir; repintar(); break;
+    case A_CANCELAR: if (!g_ocupado) DestroyWindow(hJan); break;
+    case A_INSTALAR: instalar(); break;
+    case A_ABRIR_ORION: ShellExecuteW(NULL, L"open", g_exe, NULL, g_dirpasta, SW_SHOWNORMAL); DestroyWindow(hJan); break;
+    case A_FECHAR: DestroyWindow(hJan); break;
+    }
 }
 
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
-    case WM_COMMAND:
-        switch (LOWORD(w)) {
-        case ID_PROCURAR: procurar_pasta(); return 0;
-        case ID_INSTALAR: instalar(); return 0;
-        case ID_CANCELAR: DestroyWindow(h); return 0;
+    case WM_ERASEBKGND:
+        return 1;                                    // tudo é pintado no WM_PAINT (sem piscar)
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT r;
+        GetClientRect(h, &r);
+        HDC mem = CreateCompatibleDC(dc);
+        HBITMAP bmp = CreateCompatibleBitmap(dc, r.right, r.bottom);
+        HGDIOBJ velho = SelectObject(mem, bmp);
+        desenhar(mem, r.right, r.bottom);
+        BitBlt(dc, 0, 0, r.right, r.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, velho);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_MOUSEMOVE: {
+        int novo = alvo_em((short)LOWORD(l), (short)HIWORD(l));
+        if (novo != hover) { hover = novo; InvalidateRect(h, NULL, FALSE); }
+        TRACKMOUSEEVENT t = { sizeof(t), TME_LEAVE, h, 0 };
+        TrackMouseEvent(&t);
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        if (hover != -1) { hover = -1; InvalidateRect(h, NULL, FALSE); }
+        return 0;
+    case WM_SETCURSOR:
+        if (LOWORD(l) == HTCLIENT) {
+            SetCursor(LoadCursor(NULL, hover >= 0 ? IDC_HAND : IDC_ARROW));
+            return TRUE;
         }
         break;
-    case WM_CTLCOLORSTATIC:
-        SetBkMode((HDC)w, TRANSPARENT);
-        return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
+    case WM_LBUTTONUP: {
+        int id = alvo_em((short)LOWORD(l), (short)HIWORD(l));
+        if (id >= 0) clicar(id);
+        return 0;
+    }
+    case WM_KEYDOWN:
+        if (w == VK_RETURN) clicar(g_fim ? (g_abrir ? A_FECHAR : A_ABRIR_ORION) : A_INSTALAR);
+        else if (w == VK_ESCAPE && !g_ocupado) DestroyWindow(h);
+        return 0;
+    case WM_CLOSE:
+        if (g_ocupado) return 0;                     // não fecha no meio da instalação
+        break;
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;
@@ -436,9 +690,33 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, m, w, l);
 }
 
+static void carregar_banner(HINSTANCE hi) {
+    HRSRC r = FindResourceW(hi, MAKEINTRESOURCEW(2), (LPCWSTR)RT_RCDATA);
+    if (!r) return;
+    HGLOBAL hg = LoadResource(hi, r);
+    void *dados = hg ? LockResource(hg) : NULL;
+    DWORD tam = SizeofResource(hi, r);
+    if (!dados || !tam) return;
+    bannerStream = SHCreateMemStream((const BYTE *)dados, tam);   // fica vivo enquanto a imagem existir
+    if (bannerStream) GdipCreateBitmapFromStream(bannerStream, &banner);
+}
+
+static void barra_escura(HWND h) {
+    typedef HRESULT (WINAPI *DwmSet)(HWND, DWORD, LPCVOID, DWORD);
+    HMODULE d = LoadLibraryW(L"dwmapi.dll");
+    if (!d) return;
+    DwmSet f = (DwmSet)(void *)GetProcAddress(d, "DwmSetWindowAttribute");
+    if (f) {
+        BOOL sim = TRUE;
+        f(h, 20, &sim, sizeof(sim));                           // barra de título escura
+        COLORREF cor = RGB(0x0E, 0x11, 0x17);
+        f(h, 35, &cor, sizeof(cor));                           // cor da barra (Windows 11)
+    }
+}
+
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE hp, PWSTR cmd, int show) {
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-    INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_PROGRESS_CLASS | ICC_STANDARD_CLASSES };
+    INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_STANDARD_CLASSES };
     InitCommonControlsEx(&icc);
 
     wchar_t eu[MAX_PATH];
@@ -452,75 +730,54 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE hp, PWSTR cmd, int show) {
         return 1;
     }
 
+    GdiplusStartupInput gin = { 1, NULL, FALSE, FALSE };
+    GdiplusStartup(&gdiToken, &gin, NULL);
+    if (GdipCreateFontFamilyFromName(L"Segoe UI", NULL, &famTexto) != Ok) GdipGetGenericFontFamilySansSerif(&famTexto);
+    if (GdipCreateFontFamilyFromName(L"Segoe UI Semibold", NULL, &famTitulo) != Ok) famTitulo = famTexto;
+    carregar_banner(hi);
+
     HDC tela = GetDC(NULL);
     dpi = GetDeviceCaps(tela, LOGPIXELSY);
     ReleaseDC(NULL, tela);
-    fNormal = CreateFontW(-S(15), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    fPequena = CreateFontW(-S(13), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    fTitulo = CreateFontW(-S(26), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+
+    if (pasta_registrada(g_pasta) && parece_orion(g_pasta)) atualizacao = 1;
+    else {
+        wchar_t local[MAX_PATH];
+        ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Programs", local, MAX_PATH);
+        swprintf(g_pasta, MAX_PATH * 2, L"%ls\\%ls", local, NOME);
+    }
+    wchar_t inicio[MAX_PATH * 2];
+    caminho_conhecido(&FOLDERID_Startup, L"Orion.lnk", inicio);
+    if (inicio[0] && existe_arquivo(inicio)) g_inicio = 1;     // mantém o que já era
+    atualizar_status_python();
 
     WNDCLASSW wc = { 0 };
     wc.lpfnWndProc = proc;
     wc.hInstance = hi;
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
-    wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
+    wc.hbrBackground = NULL;
     wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1));
     wc.lpszClassName = L"OrionInstalador";
     RegisterClassW(&wc);
 
-    RECT r = { 0, 0, S(540), S(395) };
+    RECT r = { 0, 0, S(LARG), S(ALT) };
     DWORD estilo = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRect(&r, estilo, FALSE);
     int lw = r.right - r.left, lh = r.bottom - r.top;
-    hJan = CreateWindowExW(0, wc.lpszClassName, L"Instalar " NOME, estilo,
+    hJan = CreateWindowExW(0, wc.lpszClassName, atualizacao ? L"Atualizar " NOME : L"Instalar " NOME, estilo,
                            (GetSystemMetrics(SM_CXSCREEN) - lw) / 2, (GetSystemMetrics(SM_CYSCREEN) - lh) / 3,
                            lw, lh, NULL, NULL, hi, NULL);
-
-    wchar_t pasta[MAX_PATH * 2];
-    if (pasta_registrada(pasta) && parece_orion(pasta)) atualizacao = 1;
-    else {
-        wchar_t local[MAX_PATH];
-        ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Programs", local, MAX_PATH);
-        swprintf(pasta, MAX_PATH * 2, L"%ls\\%ls", local, NOME);
-    }
-
-    HWND ic = CreateWindowExW(0, L"STATIC", NULL, WS_CHILD | WS_VISIBLE | SS_ICON, S(24), S(20), S(48), S(48),
-                              hJan, NULL, hi, NULL);
-    SendMessageW(ic, STM_SETICON, (WPARAM)LoadImageW(hi, MAKEINTRESOURCEW(1), IMAGE_ICON, S(48), S(48), 0), 0);
-    controle(L"STATIC", NOME, 0, 84, 18, 420, 34, 0, fTitulo);
-    controle(L"STATIC", atualizacao ? L"Vers\u00e3o " VERSAO L" \u2014 atualizar (seus dados s\u00e3o mantidos)"
-                                    : L"Vers\u00e3o " VERSAO L" \u2014 assistente de voz \"Hey Orion\"",
-             0, 86, 52, 430, 20, 0, fPequena);
-
-    controle(L"STATIC", L"Pasta de instala\u00e7\u00e3o:", 0, 24, 96, 300, 20, 0, fNormal);
-    hPasta = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", pasta, WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-                             S(24), S(118), S(392), S(28), hJan, (HMENU)ID_PASTA, hi, NULL);
-    SendMessageW(hPasta, WM_SETFONT, (WPARAM)fNormal, TRUE);
-    hProcurar = controle(L"BUTTON", L"Procurar...", BS_PUSHBUTTON, 424, 117, 92, 30, ID_PROCURAR, fNormal);
-
-    hDesk = controle(L"BUTTON", L"Criar atalho na \u00c1rea de Trabalho", BS_AUTOCHECKBOX, 24, 162, 480, 24, ID_DESKTOP, fNormal);
-    hInicio = controle(L"BUTTON", L"Abrir o Orion junto com o Windows", BS_AUTOCHECKBOX, 24, 190, 480, 24, ID_INICIO, fNormal);
-    hAbrir = controle(L"BUTTON", L"Abrir o Orion quando terminar", BS_AUTOCHECKBOX, 24, 218, 480, 24, ID_ABRIR, fNormal);
-    SendMessageW(hDesk, BM_SETCHECK, BST_CHECKED, 0);
-    SendMessageW(hAbrir, BM_SETCHECK, BST_CHECKED, 0);
-    wchar_t inicio[MAX_PATH * 2];
-    caminho_conhecido(&FOLDERID_Startup, L"Orion.lnk", inicio);
-    if (inicio[0] && existe_arquivo(inicio)) SendMessageW(hInicio, BM_SETCHECK, BST_CHECKED, 0);   // mantém o que já era
-
-    hPython = controle(L"STATIC", L"", SS_PATHELLIPSIS, 24, 256, 492, 20, 0, fPequena);
-    hBarra = CreateWindowExW(0, PROGRESS_CLASSW, NULL, WS_CHILD | WS_VISIBLE, S(24), S(286), S(492), S(8), hJan, NULL, hi, NULL);
-    hStatus = controle(L"STATIC", L"", 0, 24, 300, 492, 20, 0, fPequena);
-    hCancelar = controle(L"BUTTON", L"Cancelar", BS_PUSHBUTTON, 424, 340, 92, 32, ID_CANCELAR, fNormal);
-    hInstalar = controle(L"BUTTON", atualizacao ? L"Atualizar" : L"Instalar", BS_DEFPUSHBUTTON, 322, 340, 92, 32, ID_INSTALAR, fNormal);
-    atualizar_status_python();
-
+    barra_escura(hJan);
     ShowWindow(hJan, SW_SHOWNORMAL);
     UpdateWindow(hJan);
-    SetFocus(hInstalar);
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
-        if (!IsDialogMessageW(hJan, &msg)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
     }
+    if (banner) GdipDisposeImage((GpImage *)banner);
+    if (bannerStream) bannerStream->lpVtbl->Release(bannerStream);
+    GdiplusShutdown(gdiToken);
     CoUninitialize();
     return 0;
 }
