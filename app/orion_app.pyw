@@ -144,8 +144,12 @@ def responder(comando, direto=False):
     estado("pensando", comando, "")
     try:
         resposta = J.perguntar(comando, pode_ignorar=not direto)
-    except J.RateLimitError:
-        resposta = "Meus modelos gratuitos estão no limite agora. Me dá um minutinho."
+    except J.RateLimitError as e:
+        J.log(f"sem modelo livre: {e}")
+        gemini = bool(J._ler_chave("chave_gemini.txt"))
+        resposta = ("Meus modelos gratuitos estão no limite agora. Me dá um minutinho." if gemini else
+                    "Bati o limite grátis por minuto. Me dá um minutinho. Dica: uma chave grátis do Gemini nas "
+                    "Configurações me dá o dobro de fôlego.")
     except J.APIError as e:
         J.log(f"erro da API: {e}")
         resposta = "Tive um problema para falar com o servidor."

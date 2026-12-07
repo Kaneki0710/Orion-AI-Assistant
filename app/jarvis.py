@@ -119,9 +119,9 @@ ULTIMO_MODELO = [None]
 
 
 def _espera_do_erro(msg):
-    m = re.search(r"try again in (?:(\d+)m)?([\d.]+)s", msg)
-    if m:
-        return int(m.group(1) or 0) * 60 + float(m.group(2))
+    m = re.search(r"try again in (?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?", msg)
+    if m and any(m.groups()):
+        return int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60 + float(m.group(3) or 0)
     m = re.search(r'"retryDelay":\s*"(\d+)s"', msg)
     return float(m.group(1)) if m else 20.0
 
@@ -159,7 +159,7 @@ def chat(_leve=False, **dados):
     if _leve and MODELO_LEVE in ordem:
         ordem.remove(MODELO_LEVE)
         ordem.insert(0, MODELO_LEVE)
-    for _ in range(3):
+    for _ in range(2):
         agora = time.time()
         for provedor, modelo in ordem:
             base, chave = PROVEDORES.get(provedor, (None, ""))
@@ -171,7 +171,12 @@ def chat(_leve=False, **dados):
             try:
                 r = _requisicao("/chat/completions", _json_compacto(corpo), "application/json", base, chave)
             except RateLimitError as e:
-                ESFRIANDO[modelo] = time.time() + max(_espera_do_erro(str(e)), 5)
+                espera = max(_espera_do_erro(str(e)), 5)
+                ESFRIANDO[modelo] = time.time() + espera
+                txt = str(e)
+                tipo = ("por DIA" if "per day" in txt or "TPD" in txt or "RPD" in txt else
+                        "por MINUTO" if "per minute" in txt or "TPM" in txt or "RPM" in txt else "")
+                log(f"limite {tipo} no {modelo}: libera em {espera:.0f}s")
                 print(f"   ⏳ {modelo} no limite, trocando de modelo...")
                 continue
             except APIError as e:
@@ -202,7 +207,8 @@ def chat(_leve=False, **dados):
         # todos no limite: espera o que libera primeiro, se for rápido
         livres = [t for m, t in ESFRIANDO.items()]
         espera = (min(livres) - time.time()) if livres else 0
-        if espera > 25:
+        if espera > 20:
+            log(f"todos os modelos no limite (~{int(espera)}s)")
             raise RateLimitError(f"todos os modelos no limite (~{int(espera)}s)")
         print(f"   ⏳ todos os modelos no limite, esperando {max(espera, 1):.0f}s...")
         time.sleep(max(espera, 1))
@@ -2129,16 +2135,18 @@ GRUPOS = {
     "navegador": (r"pesquis|google|navegador|no youtube", ["pesquisar_web"]),
     "midia": (r"volume|\bsom\b|mud[oa]\b|muta|pausa|play|proxim|anterior|tecla|atalho|print|minimiz|area de trabalho|"
               r"copia|cola|aba", ["controlar_volume", "atalho"]),
-    "abrir": (r"\b(abr[ea]|abrir)\b", ["procurar_arquivo", "abrir_arquivo"]),
+    "abrir": (r"\b(abr[eai]|abrir|abra|executa|roda o|inicia)\b", ["procurar_arquivo", "abrir_arquivo"]),
     "log": (r"\blog\b|o que (voce|vc) (ouviu|fez)", []),
     "janelas": (r"janela|foc|minimiz|maximiz|restaur|fech|frente|traz|digit|escrev|aberto|aberta|aba|monitor|tela|"
                 r"manda|move|joga|passa|primario|principal|secundario",
                 ["listar_janelas", "controlar_janela", "mover_janela_monitor", "digitar_texto"]),
     "arquivos": (r"arquiv|pasta|txt|\ble|\bler|leia|lend|cri|edit|document|download|area de trabalho|salv|lista|\.exe|\.\w{2,4}\b|codigo|main|projeto|"
-                 r"mov|mova|transfer|copi|duplic|renome|nome d|apag|delet|exclu|lixeira|limpa|planilha|celula|linha|desfaz",
+                 r"mov|mova|transfer|copi|duplic|renome|nome d|planilha|celula|linha|desfaz",
                  ["procurar_arquivo", "listar_pasta", "abrir_arquivo", "ler_arquivo", "escrever_arquivo", "editar_arquivo",
                   "editar_linhas", "editar_planilha", "mover_arquivo", "copiar_arquivo", "renomear_arquivo",
-                  "apagar_arquivo", "desfazer_arquivo"]),
+                  "desfazer_arquivo"]),
+    # apagar só vai para a IA quando a fala pede para apagar (nunca por engano num "abre")
+    "apagar": (r"apag|delet|exclu|lixeira|jog(a|ue|ar) fora|remov", ["procurar_arquivo", "apagar_arquivo", "desfazer_arquivo"]),
     "sistema": (r"deslig|reinici|suspend|hibern|desligamento|computador|\bpc\b|maquina|resolu|monitor|\btela|"
                 r"\bhz\b|hertz|frequen|tema|escuro|claro|configura|bluetooth|wi.?fi|energia|desempenho|economia|"
                 r"papel de parede|wallpaper|plano de fundo|\d{3,4} ?(x|por) ?\d{3,4}|mantem|mantenha|desfaz|"
@@ -2322,12 +2330,12 @@ def _perguntar(texto, pode_ignorar=True):
     msgs = [{"role": "system", "content": prompt_sistema(GRUPOS_ANTERIORES)}] + [
         {"role": m["role"], "content": (m.get("content") or "")[:400]} for m in historico]
     GRUPOS_ANTERIORES = GRUPOS_ANTERIORES - {"base"}
-    pesado = bool(GRUPOS_ANTERIORES & {"codigo", "arquivos"})
+    pesado = "codigo" in GRUPOS_ANTERIORES          # só código precisa de resposta longa (o Groq conta a reserva no limite)
     leve = not GRUPOS_ANTERIORES and len(texto) < 140
 
     for _ in range(8):  # até 8 rodadas de ferramentas (código: escreve, roda, corrige...)
         resp = chat(messages=msgs, tools=ferramentas, tool_choice="auto", temperature=0.5, _leve=leve,
-                    max_tokens=config.MAX_TOKENS_RESPOSTA if pesado else min(900, config.MAX_TOKENS_RESPOSTA))
+                    max_tokens=config.MAX_TOKENS_RESPOSTA if pesado else (450 if leve else 800))
         m = resp["choices"][0]["message"]
         chamadas = m.get("tool_calls") or []
         if not chamadas:
