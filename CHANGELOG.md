@@ -5,6 +5,8 @@
 - Não fica mais preso em "modelos no limite": a resposta reservada é bem menor (o Groq conta a reserva no limite por minuto) e ele espera no máximo uns 20 s antes de trocar de modelo
 - A ferramenta de apagar só aparece quando você pede para apagar (num "abre o arquivo" o modelo menor chegou a tentar apagar; a confirmação segurou)
 - Entende "abri" / "abra" / "executa" como abrir
+- Não fica mais "rodando" um tempão: cada modelo tem até 20 s para responder (antes até 2 min); se demorar, passa para o próximo
+- Um "sim"/"não" solto (sem ele ter perguntado nada, ou o som de um jogo) não repete mais a última ação
 - O log agora diz qual modelo bateu o limite, se foi por minuto ou por dia e quando libera
 - Sem chave do Gemini, o aviso de limite sugere colocar uma (dobra o fôlego grátis)
 - Instalador sem a pasta de cache que tinha entrado sem querer
