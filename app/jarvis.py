@@ -71,18 +71,24 @@ class APIError(Exception):
     pass
 
 
-def _requisicao(caminho, corpo, tipo, base=None, chave=None):
+def _demorou(e):
+    return isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError) or "timed out" in str(e)
+
+
+def _requisicao(caminho, corpo, tipo, base=None, chave=None, timeout=60):
     req = urllib.request.Request((base or API) + caminho, data=corpo, method="POST", headers={
         "Authorization": f"Bearer {chave or CHAVE}", "Content-Type": tipo, "User-Agent": "jarvis/1.0"})
     try:
         try:
-            with urllib.request.urlopen(req, timeout=60) as r:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
                 return json.loads(r.read().decode("utf-8"))
         except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
             if isinstance(e, urllib.error.HTTPError):
                 raise
+            if _demorou(e):                      # servidor lento: não insiste, quem chamou tenta outro modelo
+                raise APIError(f"demorou mais de {timeout}s")
             time.sleep(0.7)                      # internet engasgou: tenta mais uma vez
-            with urllib.request.urlopen(req, timeout=60) as r:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
                 return json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         detalhe = e.read().decode("utf-8", "replace")
@@ -166,10 +172,12 @@ def chat(_leve=False, **dados):
             if not chave or ESFRIANDO.get(modelo, 0) > agora:
                 continue
             corpo = {**dados, "model": modelo}
+            prazo = 45 if (dados.get("max_tokens") or 0) > 1000 else 20     # código pode demorar mais
             if modelo not in SEM_RACIOCINIO:
                 corpo["reasoning_effort"] = "low"
             try:
-                r = _requisicao("/chat/completions", _json_compacto(corpo), "application/json", base, chave)
+                r = _requisicao("/chat/completions", _json_compacto(corpo), "application/json", base, chave,
+                                timeout=prazo)
             except RateLimitError as e:
                 espera = max(_espera_do_erro(str(e)), 5)
                 ESFRIANDO[modelo] = time.time() + espera
@@ -185,7 +193,8 @@ def chat(_leve=False, **dados):
                     SEM_RACIOCINIO.add(modelo)
                     try:
                         corpo.pop("reasoning_effort", None)
-                        r = _requisicao("/chat/completions", _json_compacto(corpo), "application/json", base, chave)
+                        r = _requisicao("/chat/completions", _json_compacto(corpo), "application/json", base, chave,
+                                        timeout=prazo)
                     except RateLimitError as e2:
                         ESFRIANDO[modelo] = time.time() + max(_espera_do_erro(str(e2)), 5)
                         continue
@@ -194,7 +203,9 @@ def chat(_leve=False, **dados):
                         continue
                 else:
                     print(f"   ⚠ {modelo} falhou ({str(e)[:120]}), tentando outro...")
-                    ESFRIANDO[modelo] = time.time() + (3600 if "404" in txt or "not found" in txt else 30)
+                    log(f"{modelo} falhou: {str(e)[:160]}")
+                    ESFRIANDO[modelo] = time.time() + (3600 if "404" in txt or "not found" in txt else
+                                                       90 if "demorou" in txt else 30)
                     continue
             log(f"modelo: {modelo}")
             if ULTIMO_MODELO[0] != modelo:
@@ -2218,6 +2229,11 @@ def comando_local(texto):
         resposta = _resposta_confirmacao(t)
         if resposta:
             return resposta
+    elif re.fullmatch(SIM, t) or re.fullmatch(NAO, t) or t in ("e", "ah", "hum", "uhum", "hmm", "ok obrigado"):
+        ultima = next((m.get("content") or "" for m in reversed(historico) if m.get("role") == "assistant"), "")
+        if not ultima.rstrip().endswith("?"):        # ele não perguntou nada: é só um "sim" solto (ou o som do jogo)
+            log(f"'{texto}' solto, sem pergunta pendente: ignorado")
+            return "IGNORAR"
     if re.search(r"\b(seu|teu|do orion|o seu|o teu)\b.*\b(repositorio|github|git hub|codigo fonte|codigo)\b"
                  r"|\b(repositorio|github|git hub)\b.*\b(seu|teu|do orion)\b", t):
         return repositorio_do_orion(abrir=bool(re.match(r"(abre|abrir|abra|mostra|me mostra|entra)", t)))
@@ -2322,7 +2338,8 @@ def _perguntar(texto, pode_ignorar=True):
     local = comando_local(texto)
     if local:
         print("   ⚡ resolvido sem IA")
-        _registrar(texto, local)
+        if local != "IGNORAR":
+            _registrar(texto, local)
         return local
     historico.append({"role": "user", "content": texto})
     historico = historico[-config.TAMANHO_HISTORICO:]
