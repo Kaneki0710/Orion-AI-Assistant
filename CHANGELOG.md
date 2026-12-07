@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.4.1-alpha (07/12/2026)
+**Pequenas correções**
+- Não fica mais preso em "modelos no limite": a resposta reservada é bem menor (o Groq conta a reserva no limite por minuto) e ele espera no máximo uns 20 s antes de trocar de modelo
+- A ferramenta de apagar só aparece quando você pede para apagar (num "abre o arquivo" o modelo menor chegou a tentar apagar; a confirmação segurou)
+- Entende "abri" / "abra" / "executa" como abrir
+- O log agora diz qual modelo bateu o limite, se foi por minuto ou por dia e quando libera
+- Sem chave do Gemini, o aviso de limite sugere colocar uma (dobra o fôlego grátis)
+- Instalador sem a pasta de cache que tinha entrado sem querer
+
 ## v0.4.0-alpha (07/12/2026)
 **Novidades**
 - 📅 **Agenda e listas**: "marca dentista sexta às 14h" (avisa antes), lista de compras e de tarefas, cronômetro
