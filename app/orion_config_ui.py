@@ -36,6 +36,284 @@ VOZES = [
 ]
 
 _janela = None
+VISUAIS = [("galaxia", "Galáxia (completo)"), ("leve", "Leve (orb otimizado)")]
+
+
+def desenhar_orb_leve(c, cx, cy, R, T, fase=0.6):
+    """Desenha o orb Leve parado num canvas (prévia)."""
+    import math
+    c.delete("all")
+    c.create_oval(cx - R, cy - R, cx + R, cy + R, fill=T["painel"], outline="")
+    for raio, f, cor in ((0.8, 0.09, T["acento"]), (0.58, 0.16, T["acento"]),
+                         (0.36, 0.26, orion_tema.mistura(T["acento"], "#ffffff", 0.35))):
+        c.create_oval(cx - R * raio, cy - R * raio, cx + R * raio, cy + R * raio,
+                      fill=orion_tema.mistura(T["painel"], cor, f), outline="")
+    for k, (cor, w) in enumerate(((T["acento2"], 1), (T["acento"], 2))):
+        pts = []
+        for i in range(48):
+            th = i * math.pi / 24
+            r = R * (0.6 - 0.04 * k) + R * 0.06 * (0.55 * math.sin(3 * th + fase * 2 + k) + 0.3 * math.sin(5 * th - fase * 3))
+            pts += (cx + r * math.cos(th), cy + r * math.sin(th))
+        c.create_polygon(*pts, smooth=True, fill="", outline=cor, width=w)
+    rn = R * 0.09
+    c.create_oval(cx - rn, cy - rn, cx + rn, cy + rn, fill=orion_tema.mistura(T["quente"], "#ffffff", 0.35), outline="")
+    c.create_oval(cx - R + 1, cy - R + 1, cx + R - 1, cy + R - 1,
+                  outline=orion_tema.mistura(T["borda"], T["acento"], 0.4), width=1.5)
+
+
+def configurar_orion(app):
+    """Primeira vez: "Vamos configurar o seu Orion" (nome, chave, visual, sons)."""
+    return Assistente(app).top
+
+
+def escolher_visual(app):          # compatibilidade com versões antigas
+    return configurar_orion(app)
+
+
+class Assistente:
+    """Configuração inicial em passos, estilo Windows 11."""
+
+    def __init__(self, app):
+        import threading
+        self.app, self.threading = app, threading
+        raiz = app.root
+        UI.preparar(raiz)
+        self.T = orion_tema.tema()
+        self.acento = self.T["acento"]
+        self.escolhas = {"SEU_NOME": config.SEU_NOME or "", "VISUAL": "galaxia" if config.VISUAL == "galaxia" else "leve",
+                         "SONS": bool(config.SONS)}
+        self.chave = ""
+        self.passos = ["bem_vindo"] + ([] if J._ler_chave("chave.txt") else ["chave"]) + ["visual", "sons", "pronto"]
+        self.i = 0
+        top = self.top = tk.Toplevel(raiz)
+        top.title("Configurar o Orion")
+        top.configure(bg=FUNDO)
+        top.resizable(False, False)
+        top.attributes("-topmost", True)
+        top.protocol("WM_DELETE_WINDOW", self.concluir)
+        try:
+            self._img_icone = __import__("PIL.ImageTk", fromlist=["ImageTk"]).PhotoImage(orion_tema.icone_imagem(64))
+            top.iconphoto(False, self._img_icone)
+        except Exception:
+            pass
+        self.corpo = tk.Frame(top, bg=FUNDO, width=560, height=380)
+        self.corpo.pack(fill="both", padx=28, pady=(24, 8))
+        self.corpo.pack_propagate(False)
+        rodape = tk.Frame(top, bg=FUNDO)
+        rodape.pack(fill="x", padx=28, pady=(0, 20))
+        self.pontos = tk.Canvas(rodape, width=120, height=14, bg=FUNDO, highlightthickness=0)
+        self.pontos.pack(side="left")
+        self.b_prox = Botao(rodape, "Próximo", self.proximo, acento=self.acento)
+        self.b_prox.pack(side="right")
+        self.b_volta = Botao(rodape, "Voltar", self.voltar)
+        self.b_volta.pack(side="right", padx=8)
+        self.mostrar()
+        top.update_idletasks()
+        w, h = top.winfo_reqwidth(), top.winfo_reqheight()
+        top.geometry(f"+{(top.winfo_screenwidth() - w) // 2}+{(top.winfo_screenheight() - h) // 3}")
+        top.focus_force()
+
+    # ---------- navegação ----------
+    def mostrar(self):
+        for w in self.corpo.winfo_children():
+            w.destroy()
+        getattr(self, "passo_" + self.passos[self.i])()
+        self.pontos.delete("all")
+        for k in range(len(self.passos)):
+            x = 6 + k * 18
+            ativo = k == self.i
+            self.pontos.create_oval(x - (5 if ativo else 3), 7 - (5 if ativo else 3), x + (5 if ativo else 3),
+                                    7 + (5 if ativo else 3), fill=self.acento if k <= self.i else "#4a4a4a", outline="")
+        ultimo = self.i == len(self.passos) - 1
+        self.b_prox.configure(text="Começar" if ultimo else "Próximo")
+        if self.i == 0:
+            self.b_volta.pack_forget()
+        elif not self.b_volta.winfo_ismapped():
+            self.b_volta.pack(side="right", padx=8)
+
+    def proximo(self):
+        self._guardar()
+        if self.i == len(self.passos) - 1:
+            self.concluir(boas_vindas=True)
+            return
+        self.i += 1
+        self.mostrar()
+
+    def voltar(self):
+        self._guardar()
+        self.i = max(0, self.i - 1)
+        self.mostrar()
+
+    def _guardar(self):
+        if hasattr(self, "e_nome") and self.e_nome.winfo_exists():
+            self.escolhas["SEU_NOME"] = self.e_nome.get().strip()
+        if hasattr(self, "e_chave") and self.e_chave.winfo_exists():
+            self.chave = self.e_chave.get().strip()
+
+    def concluir(self, boas_vindas=False):
+        self._guardar()
+        if self.chave:
+            (J.DADOS / "chave.txt").write_text(self.chave + "\n", encoding="utf-8")
+            J.atualizar_chaves()
+        config.salvar(**{k: v for k, v in self.escolhas.items() if k != "SEU_NOME" or v}, CONFIGURADO=True)
+        self.app.gal_falhou = False
+        self.app.reconstruir()
+        self.top.destroy()
+        if boas_vindas:
+            if getattr(self.app, "E", None) is not None:
+                self.app.E.previa_ate = time.time() + 4
+            nome = config.SEU_NOME or ""
+
+            def falar():
+                try:
+                    import orion_sons
+                    orion_sons.tocar("abrir", esperar=True)
+                    J.falar(f"Tudo pronto{', ' + nome if nome else ''}. É só dizer: Hey Orion.")
+                except Exception:
+                    pass
+            self.threading.Thread(target=falar, daemon=True).start()
+
+    # ---------- peças ----------
+    def _titulo(self, titulo, sub):
+        tk.Label(self.corpo, text=titulo, bg=FUNDO, fg=TEXTO, font=UI.fonte(18, "bold")).pack(anchor="w")
+        tk.Label(self.corpo, text=sub, bg=FUNDO, fg=TEXTO3, font=UI.fonte(10), wraplength=540,
+                 justify="left").pack(anchor="w", pady=(4, 16))
+
+    def _entrada(self, valor, oculto=False):
+        borda = tk.Frame(self.corpo, bg="#3a3a3a", padx=1, pady=1)
+        borda.pack(anchor="w", fill="x")
+        e = tk.Entry(borda, bg="#2d2d2d", fg=TEXTO, insertbackground=TEXTO, relief="flat", bd=0,
+                     highlightthickness=0, font=UI.fonte(12), show="•" if oculto else "")
+        e.pack(fill="x", ipady=8, padx=10)
+        e.insert(0, valor)
+        e.bind("<FocusIn>", lambda ev: borda.configure(bg=self.acento))
+        e.bind("<FocusOut>", lambda ev: borda.configure(bg="#3a3a3a"))
+        e.bind("<Return>", lambda ev: self.proximo())
+        return e
+
+    def _cartoes(self, opcoes, chave, ao_escolher=None):
+        """Cartões lado a lado; o escolhido fica com a borda colorida."""
+        linha = tk.Frame(self.corpo, bg=FUNDO)
+        linha.pack(anchor="w", fill="x")
+        caixas = {}
+
+        def marcar(valor):
+            self.escolhas[chave] = valor
+            for v, cx in caixas.items():
+                cx.configure(bg=self.acento if v == valor else "#3a3a3a")
+            if ao_escolher:
+                ao_escolher(valor)
+        for valor, titulo, selo, texto, desenho in opcoes:
+            caixa = tk.Frame(linha, bg="#3a3a3a", padx=2, pady=2, cursor="hand2")
+            caixa.pack(side="left", padx=(0, 12))
+            miolo = tk.Frame(caixa, bg=CARTAO, padx=14, pady=12)
+            miolo.pack()
+            cv = tk.Canvas(miolo, width=236, height=130, bg=CARTAO, highlightthickness=0)
+            cv.pack()
+            desenho(cv)
+            tk.Label(miolo, text=titulo, bg=CARTAO, fg=TEXTO, font=UI.fonte(12, "bold")).pack(anchor="w", pady=(8, 0))
+            tk.Label(miolo, text=selo, bg=CARTAO, fg=self.acento, font=UI.fonte(9, "bold")).pack(anchor="w")
+            tk.Label(miolo, text=texto, bg=CARTAO, fg=TEXTO2, font=UI.fonte(9), wraplength=236,
+                     justify="left").pack(anchor="w", pady=(4, 0))
+            for w in (caixa, miolo, cv) + tuple(miolo.winfo_children()):
+                w.bind("<Button-1>", lambda e, v=valor: marcar(v))
+            caixas[valor] = caixa
+        for v, cx in caixas.items():               # marca o atual (sem tocar som ao abrir o passo)
+            cx.configure(bg=self.acento if v == self.escolhas[chave] else "#3a3a3a")
+
+    # ---------- passos ----------
+    def passo_bem_vindo(self):
+        cv = tk.Canvas(self.corpo, width=96, height=96, bg=FUNDO, highlightthickness=0)
+        cv.pack(anchor="w", pady=(0, 10))
+        desenhar_orb_leve(cv, 48, 48, 44, self.T)
+        self._titulo("Vamos configurar o seu Orion",
+                     "Leva menos de um minuto. Dá para mudar tudo depois em Configurações (ícone perto do relógio).")
+        tk.Label(self.corpo, text="Como devo te chamar?", bg=FUNDO, fg=TEXTO2, font=UI.fonte(10)).pack(
+            anchor="w", pady=(0, 6))
+        self.e_nome = self._entrada(self.escolhas["SEU_NOME"])
+        self.e_nome.focus_set()
+
+    def passo_chave(self):
+        import webbrowser
+        self._titulo("Chave do Groq (grátis)",
+                     "É o que deixa o Orion pensar e entender a sua voz. Crie uma conta grátis, gere uma chave "
+                     "e cole aqui. Ela fica só no seu PC.")
+        Botao(self.corpo, "Pegar minha chave grátis", lambda: webbrowser.open("https://console.groq.com/keys"),
+              acento=self.acento).pack(anchor="w", pady=(0, 14))
+        tk.Label(self.corpo, text="Cole a chave (começa com gsk_):", bg=FUNDO, fg=TEXTO2, font=UI.fonte(10)).pack(
+            anchor="w", pady=(0, 6))
+        self.e_chave = self._entrada(self.chave, oculto=True)
+        tk.Label(self.corpo, text="Pode pular e colocar depois em Configurações > Chaves de API.", bg=FUNDO,
+                 fg=TEXTO3, font=UI.fonte(9)).pack(anchor="w", pady=(8, 0))
+
+    def passo_visual(self):
+        from PIL import Image, ImageTk
+        self._titulo("Como você quer ver o Orion?", "Os dois reagem à sua voz e à voz dele.")
+        self._img_gal = None
+        try:
+            import orion_galaxia
+            g = orion_galaxia.Galaxia()
+            g.construir(0.75, self.T)
+            img = g.desenhar(3.0, "falando", 0.6, 1.0)
+            fundo = Image.new("RGBA", img.size, (43, 43, 43, 255))
+            fundo.alpha_composite(img)
+            fundo = fundo.crop((0, 0, img.size[0], min(img.size[1], int(g.cy * 2 + 4))))
+            fundo.thumbnail((236, 130))
+            self._img_gal = ImageTk.PhotoImage(fundo.convert("RGB"))
+        except Exception:
+            pass
+
+        def gal(cv):
+            if self._img_gal:
+                cv.create_image(118, 65, image=self._img_gal)
+            else:
+                desenhar_orb_leve(cv, 118, 65, 56, self.T)
+        self._cartoes((("galaxia", "Galáxia", "Recomendado",
+                        "Gira, pulsa com as vozes e acende a legenda enquanto ele fala.", gal),
+                       ("leve", "Leve", "Para PC mais fraco", "Orb minimalista com anel de onda. Gasta o mínimo.",
+                        lambda cv: desenhar_orb_leve(cv, 118, 65, 56, self.T))), "VISUAL")
+
+    def passo_sons(self):
+        self._titulo("Efeitos sonoros", "Um som curtinho quando ele abre e quando fecha. Clique para ouvir.")
+
+        def onda(cv, ligado):
+            import math
+            pts = []
+            for i in range(60):
+                x = 28 + i * 3.1
+                a = (22 if ligado else 2) * math.exp(-((i - 30) / 14) ** 2)
+                pts += (x, 65 + a * math.sin(i * 0.9))
+            cv.create_line(*pts, fill=self.acento if ligado else "#6a6a6a", width=2, smooth=True)
+            cv.create_text(118, 112, text="♪ abrir   ♪ fechar" if ligado else "silêncio", fill=TEXTO3,
+                           font=UI.fonte(9))
+
+        def ouvir(v):
+            if v:
+                import orion_sons
+
+                def tocar():
+                    orion_sons.tocar("abrir", esperar=True, forcar=True)
+                    time.sleep(0.25)
+                    orion_sons.tocar("fechar", esperar=True, forcar=True)
+                self.threading.Thread(target=tocar, daemon=True).start()
+        self._cartoes(((True, "Com sons", "Recomendado", "Whoosh e um acorde brilhante ao abrir; o inverso ao fechar.",
+                        lambda cv: onda(cv, True)),
+                       (False, "Sem sons", "Silencioso", "Ele só abre e fecha, sem nenhum som.",
+                        lambda cv: onda(cv, False))), "SONS", ao_escolher=ouvir)
+
+    def passo_pronto(self):
+        nome = self.escolhas.get("SEU_NOME") or ""
+        self._titulo(f"Tudo pronto{', ' + nome if nome else ''}!", "Algumas dicas para começar:")
+        for icone, texto in (("mic", "Diga \"Hey Orion\" e fale o que precisa, tudo de uma vez se quiser."),
+                             ("velocidade", f"{(config.ATALHO_CHAMAR or 'ctrl+alt+o').upper()} chama o Orion sem falar."),
+                             ("mao", f"\"{config.PALAVRA_DISPENSAR.capitalize()}\" esconde o Orion; \"desliga o Orion\" fecha."),
+                             ("geral", "Clique no ícone perto do relógio para as Configurações.")):
+            linha = tk.Frame(self.corpo, bg=CARTAO, padx=14, pady=10)
+            linha.pack(fill="x", pady=3)
+            tk.Label(linha, text=ICONES[icone], bg=CARTAO, fg=self.acento, font=(UI.icones, 13)).pack(
+                side="left", padx=(0, 12))
+            tk.Label(linha, text=texto, bg=CARTAO, fg=TEXTO2, font=UI.fonte(10), wraplength=470,
+                     justify="left").pack(side="left")
 
 
 def abrir(app, E):
@@ -334,19 +612,8 @@ class Configuracoes:
         return self._img_icone
 
     def _desenhar_mini(self, c, cx, cy, R, nome_tema=None):
-        """Orb pequeno (constelação) para o cabeçalho e para escolher o tema."""
-        T = self._tema(nome_tema)
-        c.delete("all")
-        c.create_oval(cx - R, cy - R, cx + R, cy + R, fill=T["painel"], outline=T["acento"], width=1.5)
-        c.create_oval(cx - R * 0.55, cy - R * 0.5, cx + R * 0.45, cy + R * 0.5, fill=T["neb"][1], outline="")
-        ESTRELAS, LINHAS = orion_tema.ESTRELAS, orion_tema.LINHAS
-        pts = [(cx + x * R * 0.7, cy + y * R * 0.7) for x, y, _, _ in ESTRELAS]
-        for a, b in LINHAS:
-            c.create_line(*pts[a], *pts[b], fill=T["linha"], width=1)
-        for (x, y), (_, _, tam, tipo) in zip(pts, ESTRELAS):
-            cor = {"quente": T["quente"], "fria": T["fria"]}.get(tipo, T["estrela"])
-            r = 0.6 + tam * R / 40
-            c.create_oval(x - r, y - r, x + r, y + r, fill=cor, outline="")
+        """Orb pequeno (estilo Leve) para o cabeçalho e para escolher o tema."""
+        desenhar_orb_leve(c, cx, cy, R, self._tema(nome_tema))
 
     def fechar(self):
         global _janela
@@ -458,6 +725,13 @@ class Configuracoes:
         self.linha("velocidade", "Velocidade da fala", None, vel)
         self.linha("voz", "Testar a voz", "Ouça como ele está falando agora.",
                    lambda p: Botao(p, "Testar", self._testar_voz).pack())
+        self.secao("Efeitos sonoros")
+        self.linha("voz", "Sons ao abrir e fechar", "Um whoosh com acorde quando ele aparece e quando some.",
+                   lambda p: Alternador(p, config.SONS, lambda v: self.salvar(SONS=v), self.acento).pack())
+        self.linha("velocidade", "Volume dos efeitos", None,
+                   lambda p: Deslizador(p, 10, 100, int(config.VOLUME_SONS), 5, lambda v: f"{int(v)}%",
+                                        lambda v: self.salvar(VOLUME_SONS=int(v)), self.acento).pack())
+        self.linha("voz", "Ouvir os efeitos", None, lambda p: Botao(p, "Ouvir", self._testar_sons).pack())
 
     def pagina_escuta(self):
         self.secao("Conversa")
@@ -512,10 +786,11 @@ class Configuracoes:
                 w.bind("<Button-1>", lambda e, ch=chave: self._mudar_tema(ch))
 
         self.secao("Visual")
-        self.linha("olho", "Galáxia (teste)",
-                   "Sem bolinha: uma galáxia que gira e pulsa com a sua voz e com a voz dele. "
-                   "Funciona também grande no centro da Área de Trabalho.",
-                   lambda p: Alternador(p, config.VISUAL == "galaxia", self._mudar_visual, self.acento).pack())
+        self.linha("olho", "Estilo",
+                   "Galáxia: visual completo, gira e pulsa com as vozes. "
+                   "Leve: orb minimalista, gasta o mínimo do PC.",
+                   lambda p: Lista(p, VISUAIS, "galaxia" if config.VISUAL == "galaxia" else "leve",
+                                   self._mudar_visual).pack())
         self.secao("Orb")
         self.linha("tamanho", "Tamanho do orb", None,
                    lambda p: Deslizador(p, 0.6, 1.6, float(config.TAMANHO_BOLINHA), 0.1, lambda v: f"{v:.1f}x",
@@ -628,6 +903,16 @@ class Configuracoes:
         ok = definir_iniciar_com_windows(v)
         self.salvo(("Vai abrir com o Windows" if v else "Não abre mais com o Windows") if ok else "Não consegui mudar")
 
+    def _testar_sons(self):
+        import threading
+        import orion_sons
+
+        def tocar():
+            orion_sons.tocar("abrir", esperar=True, forcar=True)
+            time.sleep(0.25)
+            orion_sons.tocar("fechar", esperar=True, forcar=True)
+        threading.Thread(target=tocar, daemon=True).start()
+
     def _testar_voz(self):
         import threading
         nome = config.SEU_NOME or "senhor"
@@ -641,8 +926,8 @@ class Configuracoes:
         self.mostrar("aparencia")
         self._previa()
 
-    def _mudar_visual(self, ligado):
-        self.salvar(VISUAL="galaxia" if ligado else "constelacao")
+    def _mudar_visual(self, escolha):
+        self.salvar(VISUAL=escolha)
         self.app.gal_falhou = False
         self.app.reconstruir()
         self._previa()

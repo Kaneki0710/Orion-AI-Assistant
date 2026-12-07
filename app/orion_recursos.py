@@ -302,7 +302,7 @@ def ler_area_de_transferencia():
 
 
 def copiar_texto(texto):
-    subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $env:ORION_TEXTO"],
+    subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $env:ORION_TEXTO"], timeout=15,
                    env={**os.environ, "ORION_TEXTO": texto}, creationflags=SEM_JANELA)
     return "Pronto, copiei. É só colar com Ctrl+V."
 
@@ -747,6 +747,191 @@ def _ajuste_local(t):
 
 
 # ============================================================
+#  PERGUNTAR AO CLAUDE (app do Claude para computador)
+# ============================================================
+def _claude_instalado():
+    """O app do Claude registra o link claude:// no Windows quando é instalado."""
+    try:
+        import winreg
+        for raiz in (winreg.HKEY_CURRENT_USER, winreg.HKEY_CLASSES_ROOT):
+            try:
+                with winreg.OpenKey(raiz, r"Software\Classes\claude" if raiz == winreg.HKEY_CURRENT_USER else "claude"):
+                    return True
+            except OSError:
+                continue
+    except ImportError:
+        pass
+    return False
+
+
+def _janela_do_claude():
+    J = _J()
+    return next((j for j in J._janelas() if j[2] == "claude"), None)
+
+
+def _enviar_no_claude(janela_antes, segundos=15):
+    """Espera o app do Claude abrir com a pergunta e aperta Enter (só se a janela em foco for mesmo o Claude)."""
+    J = _J()
+    fim = time.time() + segundos
+    while time.time() < fim:
+        time.sleep(0.5)
+        try:
+            ctypes_, wintypes, u, k = J._win()
+            frente = u.GetForegroundWindow()
+            j = _janela_do_claude()
+            if j and frente and int(frente) == j[0]:
+                time.sleep(2.0 if janela_antes is None else 1.2)      # deixa a conversa nova carregar
+                if int(u.GetForegroundWindow() or 0) != j[0]:
+                    return False
+                import pyautogui
+                pyautogui.press("enter")
+                return True
+        except Exception as e:
+            J.log(f"enviar no Claude: {e!r}")
+            return False
+    return False
+
+
+def perguntar_ao_claude(pergunta, onde="chat", pasta="", enviar=True):
+    """Abre o app do Claude numa conversa nova com a pergunta (e envia). onde='code' abre no Claude Code."""
+    J = _J()
+    pergunta = (pergunta or "").strip()
+    q = urllib.parse.quote(pergunta[:12000], safe="")
+    codigo = "code" in J._normalizar(onde or "")
+    if not _claude_instalado():
+        if codigo:
+            url = "https://claude.ai/code" + (f"?q={q}" if q else "")
+        else:
+            url = "https://claude.ai/new" + (f"?q={q}" if q else "")
+        subprocess.Popen(["cmd", "/c", "start", "", url], creationflags=SEM_JANELA)
+        return ("Não achei o app do Claude instalado, então abri o Claude no navegador"
+                + (" com a sua pergunta." if pergunta else "."))
+    if codigo:
+        url = "claude://code/new"
+        extras = []
+        if q:
+            extras.append(f"q={q}")
+        if pasta:
+            try:
+                extras.append("folder=" + urllib.parse.quote(str(J._resolver(pasta)), safe=""))
+            except Exception:
+                pass
+        url += ("?" + "&".join(extras)) if extras else ""
+    else:
+        url = "claude://claude.ai/new" + (f"?q={q}" if q else "")
+    antes = _janela_do_claude()
+    os.startfile(url)
+    J.log(f"abriu o Claude ({'code' if codigo else 'chat'}): {pergunta[:80]}")
+    if not pergunta:
+        return "Abri o Claude."
+    if enviar and getattr(config, "CLAUDE_ENVIAR_SOZINHO", True):
+        if _enviar_no_claude(antes):
+            return "Pronto, perguntei pro Claude. A resposta está aparecendo lá."
+        return "Abri o Claude com a sua pergunta escrita, é só apertar Enter."
+    return "Abri o Claude com a sua pergunta escrita, é só revisar e enviar."
+
+
+def _claude_local(t, original=""):
+    m = re.fullmatch(r"(?:pergunta|pergunte|pede|peca|fala|manda|pesquisa|ve|veja|consulta) (?:pro|pra|para o|ao|no|com o) "
+                     r"claude( code)?(?: (?:que|se|sobre|pra|para|como|o que|qual|quais|quanto|por que|porque|isso))?(?: (.+))?", t)
+    if m:
+        texto = m.group(2) or ""
+        if original:      # usa o texto original (com acentos e pontuação) para a pergunta
+            o = re.search(r"claude(?: code)?[\s,:]*(?:que |se |sobre |pra |para )?(.+)$", original, re.I | re.S)
+            if o:
+                texto = o.group(1).strip()
+        return perguntar_ao_claude(texto, "code" if m.group(1) else "chat")
+    if re.fullmatch(r"(abre|abrir|abra|inicia|liga) (o )?claude( code)?", t):
+        return perguntar_ao_claude("", "code" if t.endswith("code") else "chat")
+    return None
+
+
+# ============================================================
+#  MÚSICA (YouTube, de graça; continua tocando parecidas, igual Alexa)
+# ============================================================
+def _primeiro_video(busca):
+    req = urllib.request.Request(
+        "https://www.youtube.com/results?search_query=" + urllib.parse.quote(busca),
+        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                               "Chrome/131.0 Safari/537.36", "Accept-Language": "pt-BR,pt;q=0.9"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        html = r.read().decode("utf-8", errors="replace")
+    # o primeiro vídeo de verdade da lista (pula anúncios e shorts), com o título dele
+    v = re.search(r'"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})".{0,3000}?"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"',
+                  html, re.S)
+    if v:
+        try:
+            titulo = json.loads(f'"{v.group(2)}"')
+        except ValueError:
+            titulo = ""
+        return v.group(1), titulo
+    m = re.search(r'"videoId":"([A-Za-z0-9_-]{11})"', html)
+    return (m.group(1) if m else None), ""
+
+
+def tocar_musica(pedido="", onde=""):
+    """Toca uma música/artista/playlist. YouTube (padrão, toca sozinho e segue com parecidas) ou Spotify."""
+    J = _J()
+    pedido = (pedido or "").strip() or getattr(config, "MUSICA_PADRAO", "músicas mais tocadas Brasil")
+    lugar = J._normalizar(onde or getattr(config, "MUSICA_ONDE", "youtube"))
+    if "spotify" in lugar:
+        try:
+            os.startfile("spotify:search:" + urllib.parse.quote(pedido))
+            return f"Abri a busca de {pedido} no Spotify, é só dar play no primeiro resultado."
+        except OSError:
+            return "Não achei o Spotify instalado. Quer que eu toque no YouTube?"
+    try:
+        video, titulo = _primeiro_video(pedido)
+    except Exception as e:
+        J.log(f"música: busca falhou: {e!r}")
+        video, titulo = None, ""
+    if not video:
+        subprocess.Popen(["cmd", "/c", "start", "", "https://www.youtube.com/results?search_query="
+                          + urllib.parse.quote(pedido)], creationflags=SEM_JANELA)
+        return f"Não consegui dar play direto, então abri a busca de {pedido} no YouTube."
+    if "music" in lugar:
+        url = f"https://music.youtube.com/watch?v={video}&list=RDAMVM{video}"
+    else:
+        url = f"https://www.youtube.com/watch?v={video}&list=RD{video}"      # mix: segue tocando parecidas
+    subprocess.Popen(["cmd", "/c", "start", "", url], creationflags=SEM_JANELA)
+    J.log(f"tocando: {pedido} -> {titulo} ({video})")
+    curto = re.split(r"\s[|(\[]|\s-\s(?:clipe|video|ao vivo|official|oficial)", titulo, flags=re.I)[0].strip() if titulo else ""
+    return f"Tocando {curto[:70]}." if curto else f"Tocando {pedido}."
+
+
+def _tecla_midia(tecla):
+    import pyautogui
+    pyautogui.press(tecla)
+
+
+def _musica_local(t, original=""):
+    if re.fullmatch(r"(pausa|pause|pausar|para|parar)( a| o)? (musica|som|video|isso)|pausa", t):
+        _tecla_midia("playpause")
+        return "Pausei."
+    if re.fullmatch(r"(continua|continuar|volta|despausa|solta)( a| o)? (musica|som|video)|play|despausa", t):
+        _tecla_midia("playpause")
+        return "Continuando."
+    if re.fullmatch(r"(proxima|pula|passa|avanca)( a| essa| esta)?( musica| faixa)?|proxima musica", t):
+        _tecla_midia("nexttrack")
+        return "Próxima."
+    if re.fullmatch(r"(volta|anterior)( a)? (musica|faixa)( anterior)?|musica anterior", t):
+        _tecla_midia("prevtrack")
+        return "Voltando."
+    m = re.fullmatch(r"(?:toca|toque|tocar|play|(?:coloca|coloque|bota|poe|ponha) (?:pra tocar|para tocar)|"
+                     r"(?:coloca|coloque|bota|poe|ponha) (?:uma |um |a |o |as |os )?"
+                     r"(?:musica|musicas|som|playlist|album)|(?:quero|vamos|bora) ouvir)"
+                     r"(?: (?:uma|um|a|o|as|os|alguma|algum))?(?: (?:musica|musicas|som|playlist|album|mix|cancao))?"
+                     r"(?: (?:de|do|da|dos|das|chamada|chamado))?(?: (.+?))?"
+                     r"(?: (?:no|na|pelo|pela) (youtube music|youtube|spotify))?", t)
+    if not m:
+        return None
+    pedido = (m.group(1) or "").strip()
+    if pedido in ("coisa", "alguma coisa", "qualquer coisa", "algo", "musica", "uma musica", "som", "qualquer", "ai"):
+        pedido = ""
+    return tocar_musica(pedido, m.group(2) or "")
+
+
+# ============================================================
 #  REGISTRO NO JARVIS
 # ============================================================
 FUNCOES = {
@@ -757,7 +942,8 @@ FUNCOES = {
     "clima": clima, "definir_cidade": definir_cidade, "noticias": noticias,
     "iniciar_ditado": iniciar_ditado,
     "status_pc": status_pc, "o_que_esta_pesando": o_que_esta_pesando,
-    "ajustar_windows": ajustar_windows,
+    "ajustar_windows": ajustar_windows, "perguntar_ao_claude": perguntar_ao_claude,
+    "tocar_musica": tocar_musica,
 }
 
 FERRAMENTAS = [
@@ -789,9 +975,20 @@ FERRAMENTAS = [
        {"ajuste": {"type": "string", "enum": ["foco", "brilho", "bluetooth", "extensoes", "arquivos_ocultos",
                                                "modo_de_jogo", "mouse", "tela_desliga", "pc_suspende", "bloquear"]},
         "valor": {"type": "string"}}, ["ajuste"]),
+    _f("tocar_musica", "Toca música (artista, música, gênero, playlist) no YouTube (padrão, segue tocando parecidas) "
+       "ou Spotify. Pedido vazio = músicas populares. Para pausar/pular use atalho (pausar_continuar_midia, proxima_midia).",
+       {"pedido": {"type": "string"}, "onde": {"type": "string", "enum": ["youtube", "youtube music", "spotify"]}}, []),
+    _f("perguntar_ao_claude", "Abre o app do Claude (outra IA, da Anthropic) numa conversa nova com a pergunta do "
+       "usuário e envia. Use quando ele pedir para perguntar/pedir algo AO CLAUDE. onde='code' abre no Claude Code "
+       "(para programar; pasta opcional). Passe a pergunta completa, nas palavras dele.",
+       {"pergunta": {"type": "string"}, "onde": {"type": "string", "enum": ["chat", "code"]},
+        "pasta": {"type": "string"}}, ["pergunta"]),
 ]
 
 GRUPOS = {
+    "claude": (r"claude", ["perguntar_ao_claude"]),
+    "musica": (r"toca|tocar|toque|musica|cancao|playlist|album|ouvir|spotify|youtube|cantor|banda|\bsom\b",
+               ["tocar_musica"]),
     "lembretes": (r"lembr|avis[ae]|alarme|timer|cronometro|daqui|minutos|despert|\bas \d",
                   ["criar_lembrete", "listar_lembretes", "cancelar_lembrete"]),
     "rotinas": (r"rotina|modo |estud", ["rodar_rotina", "listar_rotinas"]),
@@ -810,7 +1007,7 @@ GRUPOS = {
 }
 
 SIMPLES = {"criar_lembrete", "cancelar_lembrete", "rodar_rotina", "ver_tela", "copiar_texto", "clima",
-           "definir_cidade", "iniciar_ditado", "status_pc", "ajustar_windows"}
+           "definir_cidade", "iniciar_ditado", "status_pc", "ajustar_windows", "perguntar_ao_claude", "tocar_musica"}
 
 REGRAS = ("Assistente de foco, brilho, bluetooth, extensões, arquivos ocultos, modo de jogo, mouse, tempo de tela e "
           "bloquear o PC: use ajustar_windows e FAÇA (não abra a página). "
@@ -820,8 +1017,14 @@ REGRAS = ("Assistente de foco, brilho, bluetooth, extensões, arquivos ocultos, 
           "Notícias: resuma 3 manchetes em uma frase cada.")
 
 
-def comando_local(t):
-    """Atalhos sem IA. t já vem normalizado."""
+def comando_local(t, original=""):
+    """Atalhos sem IA. t já vem normalizado; original é a fala como veio (com acentos)."""
+    claude = _claude_local(t, original)
+    if claude:
+        return claude
+    musica = _musica_local(t, original)
+    if musica:
+        return musica
     ajuste = _ajuste_local(t)
     if ajuste:
         return ajuste

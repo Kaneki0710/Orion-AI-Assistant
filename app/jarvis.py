@@ -250,8 +250,9 @@ Configurações do PC: se existe ferramenta que FAZ a mudança (tema, luz noturn
 Desligar/reiniciar/suspender o PC: use desligar_pc, fale a pergunta que ela devolver e só confirme se ele disser sim na mensagem seguinte.
 Faça TODAS as ações que o usuário pediu na frase (ex: "passa pro monitor principal e maximiza" = mover_janela_monitor + controlar_janela maximizar).
 Código: escreva arquivos completos; para testar use executar_codigo e, se der erro, corrija e rode de novo (no máximo 2 vezes). Programa com input/Scanner: rode com janela=true. Rode exatamente o arquivo que você acabou de criar/alterar. Na voz só resuma o que fez, NUNCA leia código.
-Arquivos: na busca passe só o nome (pode ser aproximado). Use o caminho exatamente como a busca devolveu.
-Se a fala claramente NÃO for com você (conversa com outra pessoa, comentário solto), responda só: IGNORAR
+Arquivos: na busca passe só o nome (pode ser aproximado). Use o caminho exatamente como a busca devolveu. Para mover/copiar/renomear/apagar, ache o arquivo antes com procurar_arquivo. Apagar SEMPRE manda para a Lixeira e pede confirmação (fale a pergunta que a ferramenta devolver e espere). Se der "NÃO FEITO", pergunte ao usuário antes de repetir.
+{"Se a fala claramente NÃO for com você (conversa com outra pessoa, comentário solto), responda só: IGNORAR" if PODE_IGNORAR else "O usuário acabou de te chamar pelo nome: a fala é com você, responda ou faça o que ele pediu (nunca responda IGNORAR)."}
+Perguntas: RESPONDA você mesmo, falando (não abra pesquisa no navegador). Se for algo atual ou que você não sabe com certeza, use buscar_na_internet.
 Pastas liberadas: {", ".join(_raizes())}. Para liberar pasta nova use adicionar_pasta, fale a frase de confirmação que ela devolver e só confirme se ele disser sim na mensagem seguinte."""
 
 
@@ -301,6 +302,40 @@ def abrir_site(url):
         url = "https://" + url
     webbrowser.open(url)
     return "Abrindo o site."
+
+
+MODELOS_BUSCA = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]   # têm busca na web embutida no Groq
+
+
+def buscar_na_internet(pergunta):
+    """Pesquisa na internet (pelo próprio Groq, sem abrir navegador) e devolve a resposta pronta para falar."""
+    base, chave = PROVEDORES.get("groq", (None, ""))
+    if not chave:
+        return "Não consigo pesquisar sem a chave do Groq."
+    agora = datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
+    msgs = [{"role": "system", "content": (
+        f"Hoje é {agora}. Pesquise na web e responda em português do Brasil, em no máximo 3 frases curtas, "
+        "sem markdown, sem links e sem citar fontes entre colchetes (a resposta será falada em voz alta). "
+        f"Usuário em {config.CIDADE or 'Brasil'}.")},
+        {"role": "user", "content": pergunta}]
+    for modelo in MODELOS_BUSCA:
+        if ESFRIANDO.get(modelo, 0) > time.time():
+            continue
+        try:
+            r = _requisicao("/chat/completions", json.dumps({
+                "model": modelo, "messages": msgs, "tools": [{"type": "browser_search"}], "tool_choice": "auto",
+                "reasoning_effort": "low", "max_tokens": 1500, "temperature": 0.3}).encode("utf-8"),
+                "application/json", base, chave)
+            texto = _limpar_resposta(r["choices"][0]["message"].get("content") or "", modelo)
+            texto = re.sub(r"【[^】]*】|\[\d+\]|https?://\S+", "", texto).strip()
+            if texto:
+                log(f"busca na internet ({modelo}): {pergunta[:80]}")
+                return texto
+        except RateLimitError as e:
+            ESFRIANDO[modelo] = time.time() + max(_espera_do_erro(str(e)), 5)
+        except Exception as e:
+            log(f"busca na internet falhou ({modelo}): {str(e)[:150]}")
+    return "Não consegui pesquisar agora. Se quiser, abro a pesquisa no navegador."
 
 
 def pesquisar_web(consulta, onde="google"):
@@ -649,7 +684,7 @@ def desligar_pc(acao="desligar", confirmado=False):
     acao = (acao or "desligar").lower()
     if acao == "cancelar":
         PENDENTE_PC.clear()
-        r = sp.run(["shutdown", "/a"], capture_output=True, creationflags=sem_janela)
+        r = sp.run(["shutdown", "/a"], capture_output=True, creationflags=sem_janela, timeout=15)
         return "Cancelado, o PC não vai mais desligar." if r.returncode == 0 else "Não tinha nenhum desligamento marcado."
     verbos = {"desligar": "desligar", "reiniciar": "reiniciar", "suspender": "suspender"}
     if acao not in verbos:
@@ -663,10 +698,12 @@ def desligar_pc(acao="desligar", confirmado=False):
     PENDENTE_PC.clear()
     log(f"PC: {acao} confirmado pelo usuário")
     if acao == "desligar":
-        sp.run(["shutdown", "/s", "/t", "30", "/c", "Orion: desligando em 30 segundos."], creationflags=sem_janela)
+        sp.run(["shutdown", "/s", "/t", "30", "/c", "Orion: desligando em 30 segundos."], creationflags=sem_janela,
+               timeout=15)
         return "Desligando em 30 segundos. Se mudar de ideia, diga: cancela o desligamento."
     if acao == "reiniciar":
-        sp.run(["shutdown", "/r", "/t", "30", "/c", "Orion: reiniciando em 30 segundos."], creationflags=sem_janela)
+        sp.run(["shutdown", "/r", "/t", "30", "/c", "Orion: reiniciando em 30 segundos."], creationflags=sem_janela,
+               timeout=15)
         return "Reiniciando em 30 segundos. Se mudar de ideia, diga: cancela o desligamento."
     # suspender: espera 5 s para dar tempo de ele terminar de falar
     sp.Popen(["powershell", "-NoProfile", "-Command",
@@ -681,7 +718,7 @@ def desligar_pc(acao="desligar", confirmado=False):
 # Pedem confirmação: resolução/frequência do monitor (volta sozinha em 15 s), plano de energia.
 # Bloqueadas: firewall, antivírus, contas, drivers, segurança -> só abre a página para o usuário.
 
-def _confirmar(chave, pergunta, confirmado, executar=None):
+def _confirmar(chave, pergunta, confirmado, executar=None, cancelado="Ok, não mudei nada."):
     """Devolve None se pode fazer; senão a mensagem pedindo para a IA perguntar ao usuário.
 
     executar: função que faz a ação já confirmada. Com ela, um "sim"/"pode" na fala seguinte
@@ -691,19 +728,20 @@ def _confirmar(chave, pergunta, confirmado, executar=None):
         PENDENTE_CFG.clear()
         return None
     PENDENTE_CFG.clear()
-    PENDENTE_CFG.update(chave=chave, turno=TURNO, executar=executar, quando=time.time())
+    PENDENTE_CFG.update(chave=chave, turno=TURNO, executar=executar, quando=time.time(), cancelado=cancelado)
     return f"AINDA NÃO FEITO. Pergunte ao usuário exatamente: '{pergunta}' e espere ele responder."
 
 
 # respostas curtas de sim / não (para confirmações)
 SIM = (r"(sim|pode|pode sim|pode ser|pode mudar|pode fazer|pode ir|pode mandar|pode desligar|pode reiniciar|"
+       r"pode apagar|pode excluir|pode deletar|apaga|apaga sim|exclui|manda pra lixeira|pode jogar fora|"
        r"manda|manda ver|confirmo|confirma|confirmado|claro|claro que sim|isso|isso mesmo|ok|okay|beleza|blz|bora|"
        r"vai|vai la|faz|faca|faz isso|quero|com certeza|tenho certeza|certeza|positivo|uhum|aham|sim senhor|"
        r"mantem|mantenha|manter|ficou bom|ficou otimo|ta bom|esta bom|deixa assim|gostei|perfeito|pode deixar)"
        r"( sim| pode| ai| assim| mesmo| por favor| obrigado| valeu)*")
 NAO = (r"(nao|nao quero|nao precisa|melhor nao|cancela|cancelar|deixa|deixa pra la|esquece|negativo|para|"
        r"volta|voltar|desfaz|desfazer|nao gostei|ficou ruim|ficou feio)( nao| obrigado| valeu| a| pra| para| anterior|"
-       r" resolucao| como estava| isso)*")
+       r" resolucao| como estava| isso| deixa| deixa pra la| cancela| esquece| precisa| quero| mexe| apaga| muda)*")
 
 
 def esperando_resposta():
@@ -724,8 +762,9 @@ def _resposta_confirmacao(t):
             return None
         executar = PENDENTE_CFG.get("executar")
         if nao:
+            msg = PENDENTE_CFG.get("cancelado") or "Ok, não mudei nada."
             PENDENTE_CFG.clear()
-            return "Ok, não mudei nada."
+            return msg
         if executar:
             PENDENTE_CFG.clear()
             log("configuração confirmada pelo usuário (sem IA)")
@@ -1072,7 +1111,7 @@ def plano_de_energia(modo="equilibrado", confirmado=False):
 
 def _aplicar_plano(chave):
     import subprocess as sp
-    r = sp.run(["powercfg", "/setactive", PLANOS[chave]], capture_output=True,
+    r = sp.run(["powercfg", "/setactive", PLANOS[chave]], capture_output=True, timeout=20,
                creationflags=getattr(sp, "CREATE_NO_WINDOW", 0))
     if r.returncode != 0:
         return f"Esse PC não tem o plano {chave} disponível. Posso abrir as configurações de energia."
@@ -1134,7 +1173,7 @@ def atalho(acao):
 def digitar_texto(texto):
     """Cola o texto na janela em foco (funciona com acentos)."""
     import pyautogui
-    subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $env:JARVIS_TEXTO"],
+    subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $env:JARVIS_TEXTO"], timeout=15,
                    env={**os.environ, "JARVIS_TEXTO": texto},
                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     time.sleep(0.2)
@@ -1173,6 +1212,18 @@ def _pasta_proibida(p):
 
 def _caminho_falado(p):
     return " > ".join(Path(p).parts).replace("\\", "")
+
+
+def _lugar(p):
+    """Jeito curto de falar onde fica: 'documentos > projetos' (pelo apelido da pasta liberada)."""
+    p = Path(p)
+    melhor = None
+    for nome, raiz in _raizes().items():
+        if (p == raiz or raiz in p.parents) and (melhor is None or len(raiz.parts) > len(melhor[1].parts)):
+            melhor = (nome, raiz)
+    if not melhor:
+        return _caminho_falado(p)
+    return " > ".join([melhor[0], *p.relative_to(melhor[1]).parts])
 
 
 def adicionar_pasta(caminho, apelido="", confirmado=False):
@@ -1555,7 +1606,7 @@ def escrever_arquivo(caminho, conteudo, modo="criar"):
     return f"Arquivo salvo: {p}"
 
 
-def editar_arquivo(caminho, trecho_antigo, trecho_novo):
+def editar_arquivo(caminho, trecho_antigo, trecho_novo, todas=False):
     try:
         p = _existente(caminho)
     except PermissionError as e:
@@ -1572,17 +1623,276 @@ def editar_arquivo(caminho, trecho_antigo, trecho_novo):
         texto = p.read_text(encoding="latin-1")
     n = texto.count(trecho_antigo)
     if n == 0:
-        return "Não achei esse trecho no arquivo. Leia o arquivo primeiro com ler_arquivo."
-    if n > 1:
-        return f"O trecho aparece {n} vezes; mande um trecho maior para ser único."
+        # tolera diferença de espaços/quebras de linha (a IA às vezes copia o trecho com espaços diferentes)
+        padrao = r"\s+".join(re.escape(parte) for parte in trecho_antigo.split())
+        achados = list(re.finditer(padrao, texto)) if padrao else []
+        if not achados:
+            return "Não achei esse trecho no arquivo. Leia o arquivo primeiro com ler_arquivo."
+        if len(achados) > 1 and not todas:
+            return f"O trecho aparece {len(achados)} vezes; mande um trecho maior ou use todas=true."
+        _backup(p)
+        novo = re.sub(padrao, lambda m: trecho_novo, texto, count=0 if todas else 1)
+        p.write_text(novo, encoding="utf-8")
+        return f"Arquivo editado: {p}"
+    if n > 1 and not todas:
+        return f"O trecho aparece {n} vezes; mande um trecho maior para ser único (ou use todas=true para trocar todas)."
     _backup(p)
     p.write_text(texto.replace(trecho_antigo, trecho_novo), encoding="utf-8")
-    return f"Arquivo editado: {p}"
+    return f"Arquivo editado: {p}" + (f" ({n} trocas)" if n > 1 else "")
+
+
+def editar_linhas(caminho, linha_inicio, linha_fim=None, novo_texto=""):
+    """Troca as linhas [inicio..fim] por novo_texto. novo_texto vazio = apaga as linhas.
+    Para INSERIR antes da linha N sem apagar nada: linha_fim = N - 1."""
+    try:
+        p = _existente(caminho)
+    except PermissionError as e:
+        return str(e)
+    if RAIZ in p.parents or p.suffix.lower() in EXECUTAVEIS:
+        return "Por segurança não edito esse arquivo."
+    if not p.is_file():
+        return f"Arquivo não existe: {p}"
+    try:
+        texto = p.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        texto = p.read_text(encoding="latin-1")
+    linhas = texto.split("\n")
+    ini = max(1, int(linha_inicio))
+    fim = int(linha_fim) if linha_fim not in (None, "") else ini
+    if ini > len(linhas) + 1:
+        return f"O arquivo só tem {len(linhas)} linhas."
+    fim = min(max(fim, ini - 1), len(linhas))
+    novas = novo_texto.split("\n") if novo_texto != "" else []
+    _backup(p)
+    linhas[ini - 1:fim] = novas
+    p.write_text("\n".join(linhas), encoding="utf-8")
+    if not novas:
+        return f"Apaguei as linhas {ini} a {fim} de {p.name}." if fim > ini else f"Apaguei a linha {ini} de {p.name}."
+    if fim < ini:
+        return f"Inseri {len(novas)} linha(s) antes da linha {ini} de {p.name}."
+    return f"Arquivo editado: {p} (linhas {ini}-{max(fim, ini - 1)} trocadas por {len(novas)} linha(s))."
+
+
+def editar_planilha(caminho, celula, valor, aba=""):
+    """Muda uma célula de uma planilha .xlsx (ex: B3 = 10)."""
+    try:
+        p = _existente(caminho)
+    except PermissionError as e:
+        return str(e)
+    if p.suffix.lower() not in (".xlsx", ".xlsm"):
+        return ("Só consigo editar planilhas .xlsx. Arquivos .xls (Excel antigo) precisam ser salvos como .xlsx "
+                "no Excel primeiro.")
+    if not p.is_file():
+        return f"Planilha não existe: {p}"
+    try:
+        import openpyxl
+    except ImportError:
+        import subprocess as sp
+        sp.run([sys.executable, "-m", "pip", "install", "-q", "openpyxl"], capture_output=True, timeout=300,
+               creationflags=getattr(sp, "CREATE_NO_WINDOW", 0))
+        try:
+            import openpyxl
+        except ImportError:
+            return "Não consegui instalar o openpyxl para editar planilhas."
+    try:
+        wb = openpyxl.load_workbook(p, keep_vba=p.suffix.lower() == ".xlsm")
+    except PermissionError:
+        return "A planilha está aberta no Excel. Feche e peça de novo."
+    ws = wb[aba] if aba and aba in wb.sheetnames else wb.active
+    v = str(valor)
+    try:
+        v = int(v) if re.fullmatch(r"-?\d+", v) else (float(v.replace(",", ".")) if re.fullmatch(r"-?\d+[.,]\d+", v) else valor)
+    except ValueError:
+        v = valor
+    antes = ws[celula.upper()].value
+    _backup(p)
+    ws[celula.upper()].value = v
+    try:
+        wb.save(p)
+    except PermissionError:
+        return "A planilha está aberta no Excel. Feche e peça de novo."
+    return f"Célula {celula.upper()} da aba {ws.title}: {antes!r} -> {v!r}."
+
+
+# ---------- mover / copiar / renomear / apagar ----------
+ARQ_MOVIDOS = DADOS / "ultima_acao_arquivos.json"
+
+
+def _protegido(p):
+    """Motivo para não mexer nesse caminho (ou None)."""
+    if RAIZ == p or RAIZ in p.parents or DADOS in p.parents:
+        return "Por segurança não mexo na pasta do próprio Orion."
+    if any(p == r for r in _raizes().values()):
+        return "Essa é uma das pastas liberadas inteira; por segurança não movo nem apago ela."
+    if p == Path(p.anchor):
+        return "Não mexo num disco inteiro."
+    return None
+
+
+def _destino(origem, destino):
+    """Descobre o caminho final: se 'destino' é uma pasta, o arquivo vai para dentro dela com o mesmo nome."""
+    d = _resolver(destino)
+    pasta = d.is_dir() or str(destino).rstrip().endswith(("/", "\\")) or (not d.suffix and origem.suffix and not d.exists())
+    return (d / origem.name) if pasta else d
+
+
+def _transferir(origem, destino, copiar=False, sobrescrever=False):
+    import shutil
+    try:
+        o = _existente(origem)
+        d = _destino(o, destino)
+    except PermissionError as e:
+        return str(e)
+    if not o.exists():
+        return f"Não achei '{origem}'. Use procurar_arquivo para achar o caminho certo."
+    motivo = _protegido(o)
+    if motivo:
+        return motivo
+    if RAIZ == d or RAIZ in d.parents:
+        return "Por segurança não coloco nada dentro da pasta do próprio Orion."
+    if d == o:
+        return "A origem e o destino são o mesmo lugar."
+    if o.is_dir() and (d == o or o in d.parents):
+        return "Não dá para mover uma pasta para dentro dela mesma."
+    if d.exists() and not sobrescrever:
+        return (f"NÃO FEITO: já existe '{d.name}' em {d.parent}. Pergunte ao usuário se quer substituir "
+                f"(o antigo vai para a Lixeira) e chame de novo com sobrescrever=true.")
+    if d.exists():
+        r = _para_lixeira([d])
+        if r:
+            return r
+    d.parent.mkdir(parents=True, exist_ok=True)
+    if copiar:
+        (shutil.copytree if o.is_dir() else shutil.copy2)(o, d)
+    else:
+        shutil.move(str(o), str(d))
+    salvar_json(ARQ_MOVIDOS, {"tipo": "copiar" if copiar else "mover", "de": str(o), "para": str(d)})
+    log(f"{'copiou' if copiar else 'moveu'}: {o} -> {d}")
+    acao = "Copiei" if copiar else "Movi"
+    if not copiar and d.parent == o.parent:
+        return f"Renomeei '{o.name}' para '{d.name}'."
+    return f"{acao} '{o.name}' para {_lugar(d.parent)}." + (f" Novo nome: {d.name}." if d.name != o.name else "")
+
+
+def mover_arquivo(origem, destino, sobrescrever=False):
+    return _transferir(origem, destino, copiar=False, sobrescrever=sobrescrever)
+
+
+def copiar_arquivo(origem, destino, sobrescrever=False):
+    return _transferir(origem, destino, copiar=True, sobrescrever=sobrescrever)
+
+
+def renomear_arquivo(caminho, novo_nome):
+    try:
+        o = _existente(caminho)
+    except PermissionError as e:
+        return str(e)
+    if not o.exists():
+        return f"Não achei '{caminho}'."
+    novo_nome = Path(novo_nome.strip().strip('"')).name
+    if o.is_file() and not Path(novo_nome).suffix and o.suffix:
+        novo_nome += o.suffix                          # mantém a extensão se ele não falou
+    return _transferir(str(o), str(o.parent / novo_nome))
+
+
+def _para_lixeira(caminhos):
+    """Manda para a Lixeira do Windows (dá para recuperar). Devolve None se deu certo."""
+    import ctypes
+    from ctypes import wintypes
+
+    class SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
+                    ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", wintypes.BOOL),
+                    ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
+    op = SHFILEOPSTRUCTW()
+    op.wFunc = 3                                         # FO_DELETE
+    op.pFrom = "\0".join(str(c) for c in caminhos) + "\0\0"
+    op.fFlags = 0x40 | 0x10 | 0x4 | 0x400                # desfazível (Lixeira), sem perguntar, sem janela, sem erro na tela
+    r = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    if r != 0 or op.fAnyOperationsAborted:
+        return f"O Windows não deixou apagar (código {r}). O arquivo pode estar aberto em outro programa."
+    if any(Path(c).exists() for c in caminhos):
+        return "Não consegui mandar para a Lixeira (o arquivo pode estar aberto em outro programa)."
+    return None
+
+
+def apagar_arquivo(caminho, confirmado=False):
+    """Manda um arquivo/pasta (ou vários, com * no nome) para a Lixeira. Sempre pede confirmação."""
+    try:
+        if any(c in caminho for c in "*?"):
+            base = _resolver(str(Path(caminho.replace("\\", "/")).parent))
+            alvos = sorted(base.glob(Path(caminho).name))[:200]
+        else:
+            alvos = [_existente(caminho)]
+    except PermissionError as e:
+        return str(e)
+    alvos = [a for a in alvos if a.exists()]
+    if not alvos:
+        return f"Não achei '{caminho}'. Use procurar_arquivo para achar o caminho certo."
+    for a in alvos:
+        motivo = _protegido(a)
+        if motivo:
+            return motivo
+    if len(alvos) == 1:
+        a = alvos[0]
+        if a.is_dir():
+            n = sum(1 for _ in a.rglob("*"))
+            pergunta = f"Apago a pasta {a.name}, em {_lugar(a.parent)}, com {n} itens dentro? Ela vai para a Lixeira."
+        else:
+            pergunta = f"Apago o arquivo {a.name}, em {_lugar(a.parent)}? Ele vai para a Lixeira."
+    else:
+        nomes = ", ".join(a.name for a in alvos[:5]) + (f" e mais {len(alvos) - 5}" if len(alvos) > 5 else "")
+        pergunta = f"Apago {len(alvos)} itens de {_lugar(alvos[0].parent)} ({nomes})? Eles vão para a Lixeira."
+    chave = "apagar:" + "|".join(str(a) for a in alvos)
+
+    def executar():
+        r = _para_lixeira(alvos)
+        if r:
+            return r
+        salvar_json(ARQ_MOVIDOS, {"tipo": "apagar", "itens": [str(a) for a in alvos]})
+        log(f"apagou (Lixeira): {[str(a) for a in alvos]}")
+        return (f"Pronto, mandei {alvos[0].name} para a Lixeira." if len(alvos) == 1
+                else f"Pronto, mandei {len(alvos)} itens para a Lixeira.")
+    msg = _confirmar(chave, pergunta, confirmado, executar=executar, cancelado="Ok, não apaguei nada.")
+    if msg:
+        return msg
+    return executar()
+
+
+def desfazer_arquivo():
+    """Desfaz a última ação de arquivo (mover, copiar, renomear). Apagados: abre a Lixeira."""
+    import shutil
+    u = carregar_json(ARQ_MOVIDOS, {})
+    if not u:
+        return "Não tenho nenhuma ação de arquivo para desfazer."
+    if u["tipo"] == "apagar":
+        import subprocess as sp
+        sp.Popen(["explorer", "shell:RecycleBinFolder"])
+        return "Abri a Lixeira: clique com o botão direito no arquivo e escolha Restaurar."
+    de, para = Path(u["de"]), Path(u["para"])
+    if not para.exists():
+        return "Não achei mais o arquivo no lugar novo, então não dá para desfazer."
+    if u["tipo"] == "copiar":
+        r = _para_lixeira([para])
+        if r:
+            return r
+        salvar_json(ARQ_MOVIDOS, {})
+        return f"Desfeito: tirei a cópia de {para.name} (foi para a Lixeira)."
+    if de.exists():
+        return f"Já existe outro '{de.name}' no lugar antigo, não vou sobrescrever."
+    de.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(para), str(de))
+    salvar_json(ARQ_MOVIDOS, {})
+    return f"Desfeito: {de.name} voltou para {_lugar(de.parent)}."
 
 
 FUNCOES = {
+    "editar_linhas": editar_linhas, "editar_planilha": editar_planilha,
+    "mover_arquivo": mover_arquivo, "copiar_arquivo": copiar_arquivo, "renomear_arquivo": renomear_arquivo,
+    "apagar_arquivo": apagar_arquivo, "desfazer_arquivo": desfazer_arquivo,
     "salvar_memoria": salvar_memoria,
     "esquecer_memoria": esquecer_memoria,
+    "buscar_na_internet": buscar_na_internet,
     "abrir_programa": abrir_programa,
     "abrir_site": abrir_site,
     "pesquisar_web": pesquisar_web,
@@ -1635,7 +1945,11 @@ FERRAMENTAS = [
     _f("abrir_programa", "Abre um programa do PC. Disponíveis: " + ", ".join(config.PROGRAMAS),
        {"nome": {"type": "string"}}, ["nome"]),
     _f("abrir_site", "Abre um site no navegador.", {"url": {"type": "string"}}, ["url"]),
-    _f("pesquisar_web", "Pesquisa algo no Google ou YouTube (abre no navegador).",
+    _f("buscar_na_internet", "Pesquisa na internet e devolve a resposta para VOCÊ falar (não abre nada). Use para "
+       "coisas atuais ou que você não sabe: notícias, resultados de jogos, preços, cotação, lançamentos, quem é o atual X, "
+       "horários de eventos, informações de lugares.", {"pergunta": {"type": "string"}}, ["pergunta"]),
+    _f("pesquisar_web", "ABRE uma pesquisa no navegador (Google ou YouTube). Só use se o usuário pedir para abrir/"
+       "mostrar a pesquisa no navegador; para perguntas, responda você mesmo ou use buscar_na_internet.",
        {"consulta": {"type": "string"},
         "onde": {"type": "string", "enum": ["google", "youtube"]}}, ["consulta"]),
     _f("controlar_volume", "Aumenta, diminui ou silencia o volume do PC.",
@@ -1712,9 +2026,30 @@ FERRAMENTAS = [
        {"caminho": {"type": "string", "description": "Ex: 'area de trabalho/lista.txt'"},
         "conteudo": {"type": "string"},
         "modo": {"type": "string", "enum": ["criar", "sobrescrever", "acrescentar"]}}, ["caminho", "conteudo"]),
-    _f("editar_arquivo", "Troca um trecho exato de um arquivo por outro (leia o arquivo antes).",
-       {"caminho": {"type": "string"}, "trecho_antigo": {"type": "string"}, "trecho_novo": {"type": "string"}},
-       ["caminho", "trecho_antigo", "trecho_novo"]),
+    _f("editar_arquivo", "Troca um trecho de um arquivo de texto/código por outro (leia o arquivo antes). "
+       "todas=true troca todas as vezes que aparece.",
+       {"caminho": {"type": "string"}, "trecho_antigo": {"type": "string"}, "trecho_novo": {"type": "string"},
+        "todas": {"type": "boolean"}}, ["caminho", "trecho_antigo", "trecho_novo"]),
+    _f("editar_linhas", "Troca, apaga ou insere linhas de um arquivo de texto pelo número (veja os números com "
+       "ler_arquivo). novo_texto vazio apaga as linhas; para inserir antes da linha N use linha_inicio=N e linha_fim=N-1.",
+       {"caminho": {"type": "string"}, "linha_inicio": {"type": "integer"}, "linha_fim": {"type": "integer"},
+        "novo_texto": {"type": "string"}}, ["caminho", "linha_inicio"]),
+    _f("editar_planilha", "Muda o valor de uma célula de uma planilha .xlsx (ex: celula B3, valor 10).",
+       {"caminho": {"type": "string"}, "celula": {"type": "string"}, "valor": {"type": "string"},
+        "aba": {"type": "string"}}, ["caminho", "celula", "valor"]),
+    _f("mover_arquivo", "Move um arquivo ou pasta para outra pasta (ou outro caminho/nome). Use o caminho que a busca "
+       "devolveu como origem; destino pode ser só a pasta (ex: 'documentos/projetos').",
+       {"origem": {"type": "string"}, "destino": {"type": "string"}, "sobrescrever": {"type": "boolean"}},
+       ["origem", "destino"]),
+    _f("copiar_arquivo", "Copia um arquivo ou pasta para outra pasta (ou outro caminho/nome).",
+       {"origem": {"type": "string"}, "destino": {"type": "string"}, "sobrescrever": {"type": "boolean"}},
+       ["origem", "destino"]),
+    _f("renomear_arquivo", "Renomeia um arquivo ou pasta (mantém a extensão se o novo nome vier sem).",
+       {"caminho": {"type": "string"}, "novo_nome": {"type": "string"}}, ["caminho", "novo_nome"]),
+    _f("apagar_arquivo", "Manda um arquivo ou pasta para a Lixeira (dá para recuperar). Aceita * no nome para vários "
+       "(ex: 'downloads/*.tmp'). Sempre pede confirmação: fale a pergunta que ela devolver.",
+       {"caminho": {"type": "string"}, "confirmado": {"type": "boolean"}}, ["caminho"]),
+    _f("desfazer_arquivo", "Desfaz a última ação de arquivo (mover, copiar, renomear; apagados: abre a Lixeira).", {}, []),
     _f("procurar_pasta_no_pc", "Procura uma pasta pelo nome em todos os discos do PC (para achar o caminho antes de liberar).",
        {"nome": {"type": "string"}}, ["nome"]),
     _f("adicionar_pasta", "Libera uma pasta nova para o assistente mexer. Exige confirmação do usuário em outra mensagem.",
@@ -1732,13 +2067,16 @@ FERRAMENTAS = [
 # ---------- Economia ----------
 # Só manda para a IA as ferramentas que fazem sentido para o pedido.
 GRUPOS = {
-    "base": (None, ["salvar_memoria", "esquecer_memoria", "abrir_programa", "abrir_site",
+    "base": (None, ["salvar_memoria", "esquecer_memoria", "abrir_programa", "abrir_site", "buscar_na_internet",
                     "pesquisar_web", "controlar_volume", "atalho"]),
     "janelas": (r"janela|foc|minimiz|maximiz|restaur|fech|frente|traz|digit|escrev|aberto|aberta|aba|monitor|tela|"
                 r"manda|move|joga|passa|primario|principal|secundario",
                 ["listar_janelas", "controlar_janela", "mover_janela_monitor", "digitar_texto"]),
-    "arquivos": (r"arquiv|pasta|txt|\ble|\bler|leia|lend|cri|edit|document|download|area de trabalho|salv|lista|exe|instal|abre o |abre a |\.\w{2,4}\b|codigo|main|projeto",
-                 ["procurar_arquivo", "listar_pasta", "abrir_arquivo", "ler_arquivo", "escrever_arquivo", "editar_arquivo"]),
+    "arquivos": (r"arquiv|pasta|txt|\ble|\bler|leia|lend|cri|edit|document|download|area de trabalho|salv|lista|exe|instal|abre o |abre a |\.\w{2,4}\b|codigo|main|projeto|"
+                 r"mov|mova|transfer|copi|duplic|renome|nome d|apag|delet|exclu|lixeira|limpa|planilha|celula|linha|desfaz",
+                 ["procurar_arquivo", "listar_pasta", "abrir_arquivo", "ler_arquivo", "escrever_arquivo", "editar_arquivo",
+                  "editar_linhas", "editar_planilha", "mover_arquivo", "copiar_arquivo", "renomear_arquivo",
+                  "apagar_arquivo", "desfazer_arquivo"]),
     "sistema": (r"deslig|reinici|suspend|hibern|desligamento|computador|\bpc\b|maquina|resolu|monitor|\btela|"
                 r"\bhz\b|hertz|frequen|tema|escuro|claro|configura|bluetooth|wi.?fi|energia|desempenho|economia|"
                 r"papel de parede|wallpaper|plano de fundo|\d{3,4} ?(x|por) ?\d{3,4}|mantem|mantenha|desfaz|"
@@ -1756,10 +2094,12 @@ GRUPOS = {
 }
 GRUPOS_ANTERIORES = set()
 # ações que não precisam da IA falar depois: a resposta é montada aqui (economiza metade)
-SIMPLES = {"manter_resolucao", "desfazer_resolucao", "tema_do_windows", "luz_noturna", "transparencia", "abrir_configuracao",
+SIMPLES = {"buscar_na_internet", "mover_arquivo", "copiar_arquivo", "renomear_arquivo", "apagar_arquivo", "desfazer_arquivo",
+           "editar_planilha", "manter_resolucao", "desfazer_resolucao", "tema_do_windows", "luz_noturna", "transparencia", "abrir_configuracao",
            "papel_de_parede", "plano_de_energia", "desligar_pc", "mover_janela_monitor", "abrir_no_vscode", "criar_pasta", "abrir_arquivo", "abrir_programa", "abrir_site", "pesquisar_web", "controlar_volume", "atalho",
            "controlar_janela", "salvar_memoria", "esquecer_memoria", "rodar_script", "digitar_texto"}
-FALHAS = ("não ", "Não ", "Erro", "inválid", "desconhecido", "só funciona", "PERGUNTE", "AINDA NÃO", "Fora das")
+FALHAS = ("não ", "Não ", "Erro", "inválid", "desconhecido", "só funciona", "PERGUNTE", "AINDA NÃO", "Fora das",
+          "NÃO FEITO", "NÃO SALVEI")
 
 # recursos extras (lembretes, rotinas, tela, área de transferência, clima, notícias, ditado, status do PC)
 import orion_recursos as RECURSOS  # noqa: E402
@@ -1806,7 +2146,7 @@ def comando_local(texto):
     m = re.fullmatch(r"(liga|ligar|ativa|ativar|coloca|poe|muda pro|muda para o|deixa)( o)? (tema|modo) (escuro|claro)", t)
     if m:
         return tema_do_windows(m.group(4))
-    extra = RECURSOS.comando_local(t)
+    extra = RECURSOS.comando_local(t, texto)
     if extra:
         return extra
     # "manda o discord pro outro monitor", "passa isso pro monitor principal", "joga pra tela da esquerda"
@@ -1868,9 +2208,27 @@ def _argumentos_validos(funcao, argstr):
     return {k: v for k, v in args.items() if k in aceitos}
 
 
-def perguntar(texto):
-    global historico, TURNO, GRUPOS_ANTERIORES
+# Jeitos que o Whisper escreve "Claude" (ele ouve "clóud")
+_CLAUDE_ERRADO = r"(?:cloud|cloude|clouds|claud|claudi|claudy|clode|clod|clóude|clóudi|clawd|claudio|cláudio)"
+
+
+def _corrigir_transcricao(texto):
+    """Conserta nomes que o Whisper costuma errar (só quando o contexto deixa claro)."""
+    texto = re.sub(rf"\b{_CLAUDE_ERRADO}(\s+code)\b", lambda m: "Claude" + m.group(1).replace("c", "C", 1), texto,
+                   flags=re.I)
+    texto = re.sub(rf"\b(pro|pra|para o|ao|no|o|com o|abre o|abrir o|abra o|chama o|usa o|usar o)\s+{_CLAUDE_ERRADO}\b",
+                   lambda m: m.group(1) + " Claude", texto, flags=re.I)
+    return texto
+
+
+PODE_IGNORAR = True     # False no primeiro comando depois de "Hey Orion" (aí a fala é com certeza com ele)
+
+
+def perguntar(texto, pode_ignorar=True):
+    global historico, TURNO, GRUPOS_ANTERIORES, PODE_IGNORAR
     TURNO += 1
+    PODE_IGNORAR = pode_ignorar
+    texto = _corrigir_transcricao(texto)
     log(f"COMANDO: {texto}")
     local = comando_local(texto)
     if local:
@@ -1890,6 +2248,8 @@ def perguntar(texto):
         chamadas = m.get("tool_calls") or []
         if not chamadas:
             resposta = (m.get("content") or "").strip() or "Feito."
+            if not pode_ignorar and resposta.upper().startswith("IGNORAR"):
+                resposta = "Não entendi direito, pode repetir?"
             historico.append({"role": "assistant", "content": resposta})
             salvar_json(ARQ_HISTORICO, historico)
             return resposta
@@ -1923,8 +2283,12 @@ BLOCO = int(TAXA * 0.1)  # 100 ms
 
 
 def _volume(dados):
+    """Volume (RMS) de um bloco do microfone. Roda 10x por segundo, então tem que ser leve."""
     a = array.array("h", bytes(dados))
-    return math.sqrt(sum(x * x for x in a) / len(a)) if a else 0.0
+    if not a:
+        return 0.0
+    soma = math.sumprod(a, a) if hasattr(math, "sumprod") else sum(x * x for x in a)   # sumprod: Python 3.12+
+    return math.sqrt(soma / len(a))
 
 
 def calibrar_ruido():
@@ -2279,21 +2643,140 @@ def falar(texto):
                 _armar_reversao(ESPERA_MANTER)
 
 
+def _pedacos_fala(texto):
+    """Divide em pedaços: o 1º é curtinho (para começar a falar rápido), os outros juntam frases."""
+    frases = [f.strip() for f in re.split(r"(?<=[.!?…:;])\s+|\n+", texto) if f.strip()]
+    pedacos, atual = [], ""
+    for f in frases:
+        if not pedacos and not atual:
+            if len(f) > 100:                                # 1ª frase longa: corta numa vírgula
+                corte = f.find(", ", 25, 100)
+                if corte > 0:
+                    pedacos.append(f[:corte + 1])
+                    f = f[corte + 2:]
+                else:
+                    pedacos.append(f)
+                    continue
+            else:
+                pedacos.append(f)
+                continue
+        if atual and len(atual) + len(f) > 260:
+            pedacos.append(atual)
+            atual = f
+        else:
+            atual = (atual + " " + f).strip()
+    if atual:
+        pedacos.append(atual)
+    return pedacos or [texto]
+
+
+def _sintetizar(texto, arq):
+    """Gera o mp3 e devolve também quando cada palavra começa/termina (para a animação seguir a voz)."""
+    import edge_tts
+
+    async def gerar():
+        try:
+            com = edge_tts.Communicate(texto, config.VOZ, rate=config.VELOCIDADE_VOZ, boundary="WordBoundary")
+        except TypeError:                                    # edge-tts antigo
+            com = edge_tts.Communicate(texto, config.VOZ, rate=config.VELOCIDADE_VOZ)
+        audio, palavras = bytearray(), []
+        async for parte in com.stream():
+            if parte["type"] == "audio":
+                audio += parte["data"]
+            elif parte["type"] == "WordBoundary":
+                palavras.append((parte["offset"] / 1e7, parte["duration"] / 1e7, parte.get("text", "")))
+        return audio, palavras
+    audio, palavras = asyncio.run(gerar())
+    Path(arq).write_bytes(bytes(audio))
+    return arq, palavras
+
+
+VOZ_AGORA = {}      # o que está sendo falado agora (a animação lê daqui)
+
+
+def estado_da_fala():
+    """(intensidade 0-1, fração do texto já falada) enquanto ele fala; None se não tem informação."""
+    v = VOZ_AGORA
+    if not v or not v.get("palavras"):
+        return None
+    dt = time.time() - v["inicio"]
+    nivel, falado = 0.12, 0
+    for ini, dur, txt in v["palavras"]:
+        if dt < ini:
+            break
+        falado += len(txt) + 1
+        if dt <= ini + max(dur, 0.08):
+            p = (dt - ini) / max(dur, 0.08)
+            forca = min(1.0, 0.55 + len(txt) * 0.06)       # palavras longas "batem" mais forte
+            nivel = 0.25 + 0.75 * forca * math.sin(math.pi * min(1.0, p)) ** 0.6
+    frac = min(1.0, (v["antes"] + falado) / max(1, v["total"]))
+    return nivel, frac
+
+
 def _falar(texto):
     print(f"\n🤖 {config.NOME_ASSISTENTE}: {texto}\n")
     texto = re.sub(r"```.*?```", " (código no arquivo) ", texto, flags=re.S)
-    limpo = re.sub(r"[*#`_>\[\]]", "", texto)
-    try:
-        import edge_tts
-        arq = Path(tempfile.gettempdir()) / f"jarvis_{int(time.time()*1000)}.mp3"
-        asyncio.run(edge_tts.Communicate(limpo, config.VOZ, rate=config.VELOCIDADE_VOZ).save(str(arq)))
-        _tocar_mp3(arq)
-        arq.unlink(missing_ok=True)
-    except Exception:
+    limpo = re.sub(r"[*#`_>\[\]]", "", texto).strip()
+    if not limpo:
+        return
+    import importlib.util
+    if importlib.util.find_spec("edge_tts") is None:
         try:
             _falar_windows(limpo)
         except Exception as e:
             print(f"   (não consegui falar: {e})")
+        return
+    import queue
+    inicio = time.time()
+    pedacos = _pedacos_fala(limpo)
+    fila = queue.Queue()
+    base = Path(tempfile.gettempdir()) / f"orion_{int(time.time() * 1000)}"
+
+    def produzir():                              # prepara os áudios em sequência, sem esperar tocar
+        for i, p in enumerate(pedacos):
+            try:
+                fila.put((i, *_sintetizar(p, Path(f"{base}_{i}.mp3"))))
+            except Exception as e:
+                fila.put(e)
+                return
+        fila.put(None)
+    threading.Thread(target=produzir, daemon=True).start()
+    primeiro = True
+    falados = 0
+    while True:
+        item = fila.get()
+        if item is None:
+            break
+        if isinstance(item, Exception):
+            log(f"voz: edge-tts falhou ({item!r}); usando a voz do Windows")
+            try:
+                _falar_windows(" ".join(pedacos[falados:]))
+            except Exception as e:
+                print(f"   (não consegui falar: {e})")
+            break
+        i, arq, palavras = item
+        item = arq
+        if primeiro:
+            log(f"voz: começou a falar em {time.time() - inicio:.1f}s ({len(pedacos)} pedaço(s))")
+            primeiro = False
+        VOZ_AGORA.clear()
+        VOZ_AGORA.update(inicio=time.time() + 0.05, palavras=palavras, total=len(limpo),
+                         antes=sum(len(p) + 1 for p in pedacos[:i]))
+        try:
+            _tocar_mp3(item)
+        except Exception as e:
+            log(f"voz: não consegui tocar o áudio ({e!r}); usando a voz do Windows")
+            try:
+                _falar_windows(pedacos[falados])
+            except Exception:
+                pass
+        finally:
+            falados += 1
+            VOZ_AGORA.clear()
+            try:
+                item.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 # ============================================================

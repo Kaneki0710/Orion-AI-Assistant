@@ -23,7 +23,7 @@ MODELO_VOZ = "whisper-large-v3-turbo"   # fala -> texto
 
 # Voz que ele usa para falar (outras: "pt-BR-FranciscaNeural", "pt-BR-ThalitaNeural")
 VOZ = "pt-BR-AntonioNeural"
-VELOCIDADE_VOZ = "+10%"  # "+0%" normal, "+20%" mais rápido, "-10%" mais lento
+VELOCIDADE_VOZ = "+20%"  # "+0%" normal, "+20%" mais rápido, "-10%" mais lento
 
 # Como ele escuta:
 #   "ativacao" = fica sempre ouvindo; você fala "Hey Jarvis, abre o Discord" (igual "Ok Google")
@@ -54,7 +54,12 @@ PALAVRA_DISPENSAR = "dispensado"   # fale isso (ou "pode minimizar") para ele se
 MOSTRAR_LEGENDA = True  # mostra o que você falou e a resposta embaixo da bolinha
 TAMANHO_BOLINHA = 1.0   # 1.0 normal, 1.3 maior, 0.8 menor
 TEMA = "gelo_dourado"   # gelo_dourado | nebulosa | neon | supernova
-VISUAL = "constelacao"  # "constelacao" (orb) ou "galaxia" (teste: galáxia sem bolinha que pulsa com a voz)
+SONS = True             # efeitos sonoros ao abrir/fechar
+VOLUME_SONS = 70        # 0 a 100
+VISUAL = "galaxia"      # "galaxia" (visual completo) ou "leve" (orb otimizado, mais leve para o PC)
+MUSICA_ONDE = "youtube"            # "youtube", "youtube music" ou "spotify"
+MUSICA_PADRAO = "músicas mais tocadas Brasil"   # quando você só diz "toca uma música"
+CLAUDE_ENVIAR_SOZINHO = True       # "pergunta pro Claude…": já envia a pergunta (False = só deixa escrita)
 CIDADE = ""             # para o clima (ele pergunta e salva na primeira vez)
 ATALHO_CHAMAR = "ctrl+alt+o"   # tecla para chamar o Orion sem falar (vale ao reiniciar). Vazio = desligado
 
@@ -166,7 +171,8 @@ import orion_caminhos as _caminhos
 ARQ_PERSONALIZADAS = _caminhos.DADOS / "configuracoes.json"
 EDITAVEIS = {"SEU_NOME", "NOME_ASSISTENTE", "VOZ", "VELOCIDADE_VOZ", "MODO_CONVERSA", "CONVERSA_SEGUNDOS",
              "PALAVRA_DISPENSAR", "MOSTRAR_LEGENDA", "TAMANHO_BOLINHA", "TEMA", "SENSIBILIDADE",
-             "ORB_CENTRAL", "TAMANHO_CENTRAL", "CIDADE", "ATALHO_CHAMAR", "VISUAL"}
+             "ORB_CENTRAL", "TAMANHO_CENTRAL", "CIDADE", "ATALHO_CHAMAR", "VISUAL",
+             "SONS", "VOLUME_SONS", "CONFIGURADO"}
 
 
 def _carregar_personalizadas():
@@ -190,6 +196,14 @@ def salvar(**valores):
             dados[k] = v
             globals()[k] = v
     ARQ_PERSONALIZADAS.write_text(_json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def ja_escolheu(chave):
+    """True se o usuário já salvou essa configuração alguma vez (ex: para perguntar o visual só na 1ª vez)."""
+    try:
+        return chave in _json.loads(ARQ_PERSONALIZADAS.read_text(encoding="utf-8"))
+    except Exception:
+        return False
 
 
 _carregar_personalizadas()

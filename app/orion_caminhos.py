@@ -15,7 +15,7 @@ pasta principal para dados/ e guarda os arquivos velhos em _versao_antiga/.
 import shutil
 from pathlib import Path
 
-VERSAO = "0.2.1-alpha"   # muda a cada lançamento (o instalador usa o mesmo número)
+VERSAO = "0.3.0-alpha"   # muda a cada lançamento (o instalador usa o mesmo número)
 
 APP = Path(__file__).resolve().parent
 RAIZ = APP.parent

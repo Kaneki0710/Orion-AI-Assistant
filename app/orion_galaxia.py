@@ -43,6 +43,12 @@ def _fonte(tamanho):
     return ImageFont.load_default(tamanho)
 
 
+def _suave(p):
+    """ease-out cúbico (0..1)."""
+    p = max(0.0, min(1.0, p))
+    return 1 - (1 - p) ** 3
+
+
 class Galaxia:
     def __init__(self):
         self.s = None
@@ -56,7 +62,7 @@ class Galaxia:
         self.cx = self.W / 2
         self.cy = self.Rg * 0.62 + 10 * s + 8
         self.topo_legenda = int(self.cy + self.Rg * 0.55 + 6 * s)
-        self.H = int(self.topo_legenda + 12 + 120 * min(s, 1.2))
+        self.H = int(self.topo_legenda + 12 + 150 * min(s, 1.4))
         rnd = random.Random(11)
 
         # paleta do centro (quente) para a borda (fria)
@@ -67,6 +73,7 @@ class Galaxia:
         tamanhos = [5 * s, 8 * s, 12 * s, 17 * s]
         self.sprites = [[[_brilho(tm, cor, forca=(k + 1) / NIVEIS) for k in range(NIVEIS)]
                          for tm in tamanhos] for cor in paleta]
+        self.clarao = [_brilho(26 * s, paleta[0], forca=(k + 1) / NIVEIS, nitidez=2.6) for k in range(NIVEIS)]
 
         # estrelas: braços espirais + bojo no meio + poeira solta
         self.estrelas = []
@@ -80,31 +87,56 @@ class Galaxia:
         for _ in range(45):                                 # poeira entre os braços
             self._nova(rnd, rnd.uniform(0.2, 1.05), rnd.uniform(0, 2 * math.pi), len(paleta), fraca=True)
 
-        # névoa do disco (fixa) e núcleo (vários tamanhos para pulsar)
+        # névoa e sombra: fixas, já recortadas e em vários brilhos (nada disso é refeito a cada quadro)
         nevoa = _brilho(self.Rg * 2.3, mistura(T["neb"][1], T["acento"], 0.35), forca=0.30, nitidez=1.3)
         nevoa = nevoa.resize((int(self.Rg * 2.3), max(3, int(self.Rg * 2.3 * ACHATAMENTO))), Image.BILINEAR)
-        self.nevoa = nevoa.rotate(math.degrees(-INCLINACAO), resample=Image.BICUBIC, expand=True)
-        # sombra de "espaço" bem suave por baixo: deixa a galáxia visível até em papel de parede claro
+        nevoa = nevoa.rotate(math.degrees(-INCLINACAO), resample=Image.BICUBIC, expand=True)
         sombra = _brilho(self.Rg * 2.7, T["painel"], forca=0.62, nitidez=0.9)
         sombra = sombra.resize((int(self.Rg * 2.7), max(3, int(self.Rg * 2.7 * (ACHATAMENTO + 0.12)))), Image.BILINEAR)
-        self.sombra = sombra.rotate(math.degrees(-INCLINACAO), resample=Image.BICUBIC, expand=True)
+        sombra = sombra.rotate(math.degrees(-INCLINACAO), resample=Image.BICUBIC, expand=True)
+        self.sombra = self._recorte(sombra)
+        alfa = nevoa.getchannel("A")
+        self.nevoas = []
+        for k in range(6):                                   # 6 intensidades da névoa
+            n = nevoa.copy()
+            fator = 0.8 + 0.9 * k / 5
+            n.putalpha(alfa.point(lambda v, f=fator: min(255, int(v * f))))
+            self.nevoas.append(self._recorte(n))
         self.nucleos = [_brilho(self.R * (0.55 + 0.75 * k / 7), paleta[0], forca=0.55 + 0.45 * k / 7, nitidez=1.8)
                         for k in range(8)]
-        self.lua = _brilho(9 * s, T["acento2"], forca=1.0)
+        self.explosao = [_brilho(self.R * (0.8 + 2.2 * k / 5), "#ffffff", forca=0.9 - 0.12 * k, nitidez=1.5)
+                         for k in range(6)]
+        self.lua = [_brilho(9 * s, T["acento2"], forca=(k + 1) / NIVEIS) for k in range(NIVEIS)]
         self.anel = [_brilho(7 * s, T["acento"], forca=(k + 1) / NIVEIS) for k in range(NIVEIS)]
-        self.ondas = []
+        self.anel_quente = [_brilho(7 * s, T["quente"], forca=(k + 1) / NIVEIS) for k in range(NIVEIS)]
+        self.ondas = []                  # (início, tipo) tipo: "sai" (falando/chegada) ou "entra" (ouvindo)
         self.ultima_onda = 0.0
         self.fonte1, self.fonte2 = _fonte(max(11, int(12 * min(s, 1.4)))), _fonte(max(12, int(13 * min(s, 1.4))))
-        self._legenda_cache = (None, None)
+        self._leg_layout = (None, None)
+        self._leg_cache = (None, None)
+        self._leg_desde = 0.0
         self.rot = 0.0
+        self.vel = 0.12
+        self.brilho_modo = 1.0
         self.t_ant = None
+        self.cheguei = False
+        self.n_ant = 0.0
+        self.custo = 0.0                 # tempo médio por quadro (para aliviar em PC lento)
+
+    def _recorte(self, img):
+        """Pré-recorta uma camada centralizada no núcleo para caber na imagem (colar vira só um alpha_composite)."""
+        w, h = img.size
+        px, py = int(self.cx - w / 2), int(self.cy - h / 2)
+        fx, fy = max(0, -px), max(0, -py)
+        img = img.crop((fx, fy, min(w, self.W - px), min(h, self.H - py)))
+        return img, (max(0, px), max(0, py))
 
     def _nova(self, rnd, r, ang, cores, fraca=False):
         cor = min(len(self.paleta) - 1, int(r * (cores - 1) + rnd.uniform(-0.6, 0.6)) if cores > 3 else rnd.randrange(cores))
         cor = max(0, cor)
         tam = 0 if fraca else rnd.choices((0, 1, 2, 3), (55, 28, 12, 5))[0]
         self.estrelas.append([r, ang, cor, tam, rnd.uniform(0.35, 1.0) * (0.45 if fraca else 1.0),
-                              rnd.uniform(0, 6.3), rnd.uniform(0.6, 1.6)])
+                              rnd.uniform(0, 6.3), rnd.uniform(0.6, 1.6), fraca])
 
     def _ponto(self, r, ang, rot, esc):
         x = math.cos(ang + rot) * r * self.Rg * esc
@@ -112,79 +144,119 @@ class Galaxia:
         ci, si = math.cos(INCLINACAO), math.sin(INCLINACAO)
         return self.cx + x * ci - y * si, self.cy + x * si + y * ci, math.sin(ang + rot)
 
-    def _colar(self, img, sprite, x, y, cortar=False):
+    def _colar(self, img, sprite, x, y):
         w, h = sprite.size
         px, py = int(x - w / 2), int(y - h / 2)
         if px < 0 or py < 0 or px + w > self.W or py + h > self.H:
-            if not cortar:
-                return
-            fx, fy = max(0, -px), max(0, -py)                 # cola só a parte que cabe
-            sprite = sprite.crop((fx, fy, min(w, self.W - px), min(h, self.H - py)))
-            px, py = max(0, px), max(0, py)
-            if sprite.size[0] <= 0 or sprite.size[1] <= 0:
-                return
+            return
         img.alpha_composite(sprite, (px, py))
 
     # ---------- um quadro ----------
-    def desenhar(self, t, modo, nivel, escala, l1="", l2=""):
+    def desenhar(self, t, modo, nivel, escala, l1="", l2="", entrada=1.0, saida=0.0, revelar=1.0):
+        """entrada/saida: 0..1 das animações de abrir e fechar. revelar: quanto da resposta já foi falado."""
+        import time as _t
+        t0 = _t.perf_counter()
         dt = 0.033 if self.t_ant is None else max(0.0, min(0.1, t - self.t_ant))
         self.t_ant = t
-        velocidade = {"pensando": 1.1, "ouvindo": 0.22, "falando": 0.3}.get(modo, 0.12)
-        self.rot += velocidade * dt
         n = max(0.0, min(1.0, nivel))
+        # velocidade e brilho mudam suavemente entre os modos (nada de "pulo")
+        alvo_vel = {"pensando": 1.25, "ouvindo": 0.22 + 0.5 * n, "falando": 0.3 + 0.35 * n}.get(modo, 0.12)
+        self.vel += (alvo_vel - self.vel) * min(1.0, dt * 4)
+        forma = _suave(entrada)                               # abrir: big bang girando do centro para fora
+        some = saida ** 1.6                                   # fechar: implode girando para o núcleo
+        self.rot += self.vel * dt + (1 - forma) * dt * 5 + some * dt * 9
         img = Image.new("RGBA", (self.W, self.H), (0, 0, 0, 0))
+        presenca = forma * (1 - some)
 
-        self._colar(img, self.sombra, self.cx, self.cy, cortar=True)
-        # névoa do disco, um pouco mais forte com som
-        if escala > 0.6:
-            nv = self.nevoa
-            if n > 0.05:
-                nv = nv.copy()
-                nv.putalpha(nv.getchannel("A").point(lambda v: min(255, int(v * (0.8 + 0.9 * n)))))
-            self._colar(img, nv, self.cx, self.cy, cortar=True)
+        if presenca > 0.05:
+            camada, pos = self.sombra
+            img.alpha_composite(camada, pos)
+        if presenca > 0.4:
+            camada, pos = self.nevoas[min(5, int(n * 6))]
+            img.alpha_composite(camada, pos)
 
         # estrelas
-        expande = escala * (1 + 0.10 * n)
-        for r, ang, cor, tam, base, fase, vel in self.estrelas:
-            x, y, frente = self._ponto(r, ang, self.rot, expande)
+        leve = self.custo > 0.018                             # PC sofrendo: pula a poeira
+        respira = 1 + 0.10 * n
+        for r, ang, cor, tam, base, fase, vel, fraca in self.estrelas:
+            if fraca and leve:
+                continue
+            # cada estrela chega/vai com um pequeno atraso conforme a distância do centro
+            f_in = _suave(forma * 1.35 - r * 0.35)
+            f_out = min(1.0, max(0.0, some * 1.4 - (1 - r) * 0.4))
+            raio = r * f_in * (1 - f_out) * respira
+            giro = (1 - f_in) * 2.4 - f_out * 2.0
+            if modo == "falando":                         # cada palavra empurra as estrelas pra fora
+                raio *= 1 + 0.06 * n * math.sin(fase + t * 6)
+            x, y, frente = self._ponto(raio, ang + giro, self.rot, escala)
             b = base * (0.75 + 0.25 * math.sin(t * vel * 2 + fase)) * (0.82 + 0.18 * frente)
-            if modo == "falando":                            # ondas de luz saindo do centro pelos braços
-                b *= 0.55 + 1.1 * n * (0.5 + 0.5 * math.sin(r * 11 - t * 7.5))
-            elif modo == "ouvindo":
-                b *= 0.65 + 0.9 * n
+            if modo == "falando":                         # ondas de luz saindo do centro pelos braços
+                b *= 0.55 + 1.2 * n * (0.5 + 0.5 * math.sin(r * 11 - t * 8))
+            elif modo == "ouvindo":                       # ondas entrando (ele "puxa" a sua voz)
+                b *= 0.6 + 1.0 * n * (0.6 + 0.4 * math.sin(r * 9 + t * 7))
             elif modo == "pensando":
-                b *= 0.75 + 0.35 * (0.5 + 0.5 * math.sin(ang * 2 + t * 4))
+                b *= 0.7 + 0.45 * (0.5 + 0.5 * math.sin(ang * 2 + t * 5))
+            b *= 1 + (1 - f_in) * 1.5 + f_out * 1.2            # brilham mais enquanto voam
             k = max(0, min(NIVEIS - 1, int(b * NIVEIS)))
             self._colar(img, self.sprites[cor][tam][k], x, y)
+            # brilho ocasional (estrela "piscando forte")
+            if tam >= 2 and not fraca and math.sin(t * 0.7 * vel + fase * 7) > 0.985:
+                self._colar(img, self.clarao[min(NIVEIS - 1, 2 + int(3 * n))], x, y)
 
-        # núcleo pulsando
-        kn = max(0, min(len(self.nucleos) - 1, int((0.25 + 0.75 * n) * escala * (len(self.nucleos) - 1) + 0.5)))
-        self._colar(img, self.nucleos[kn], self.cx, self.cy)
+        # explosão de luz no núcleo ao abrir e ao fechar
+        flash = max((1 - forma) * min(1.0, entrada * 6), some * (1 - some) * 4)
+        if flash > 0.05:
+            self._colar(img, self.explosao[min(5, int(flash * 6))], self.cx, self.cy)
 
-        # ondas (anéis de estrelinhas) saindo quando há voz
-        if modo in ("ouvindo", "falando") and n > (0.25 if modo == "ouvindo" else 0.5) and t - self.ultima_onda > 0.35:
-            self.ondas.append(t)
-            self.ultima_onda = t
-        self.ondas = [o for o in self.ondas if t - o < 1.4][-4:]
-        for o in self.ondas:
-            idade = (t - o) / 1.4
-            k = max(0, min(NIVEIS - 1, int((1 - idade) ** 1.3 * NIVEIS)))
-            pontos = 40
+        # núcleo: pulsa com a voz; ao pensar, bate num ritmo
+        pulso = n if modo != "pensando" else 0.35 + 0.3 * (0.5 + 0.5 * math.sin(t * 6))
+        kn = int((0.25 + 0.75 * pulso) * presenca * (len(self.nucleos) - 1) + 0.5)
+        self._colar(img, self.nucleos[max(0, min(len(self.nucleos) - 1, kn))], self.cx, self.cy)
+
+        # ondas: chegada, a cada "batida" da voz dele (sai) e com a sua voz (entra)
+        if entrada >= 0.85 and not self.cheguei:
+            self.cheguei = True
+            self.ondas += [(t, "sai"), (t - 0.12, "sai")]
+        if entrada < 0.1:
+            self.cheguei = False
+        if t - self.ultima_onda > 0.28:
+            if modo == "falando" and n > 0.7 and self.n_ant <= 0.7:
+                self.ondas.append((t, "sai"))
+                self.ultima_onda = t
+            elif modo == "ouvindo" and n > 0.3:
+                self.ondas.append((t, "entra"))
+                self.ultima_onda = t
+        self.n_ant = n
+        self.ondas = [o for o in self.ondas if t - o[0] < 1.2][-3:]
+        for inicio, tipo in self.ondas:
+            idade = max(0.0, (t - inicio) / 1.2)
+            if tipo == "sai":
+                raio, sprites = 0.12 + 1.0 * _suave(idade), self.anel_quente
+            else:
+                raio, sprites = 1.1 - 0.95 * _suave(idade), self.anel
+            k = max(0, min(NIVEIS - 1, int((1 - idade) ** 2 * NIVEIS)))
+            pontos = 44
             for i in range(pontos):
-                x, y, _ = self._ponto(0.15 + 0.95 * idade, 2 * math.pi * i / pontos, 0, escala)
-                self._colar(img, self.anel[k], x, y)
+                x, y, _ = self._ponto(raio, 2 * math.pi * i / pontos, self.rot * 0.5, escala)
+                self._colar(img, sprites[k], x, y)
 
-        # "luas" girando rápido enquanto pensa
-        if modo == "pensando":
+        # cometas com rastro girando enquanto pensa
+        if modo == "pensando" and presenca > 0.5:
             for i in range(3):
-                x, y, _ = self._ponto(0.38, t * 3.2 + i * 2.094, 0, escala)
-                self._colar(img, self.lua, x, y)
+                for rastro in range(6):
+                    x, y, _ = self._ponto(0.42 + 0.05 * i, t * 3.4 + i * 2.094 - rastro * 0.11, 0, escala)
+                    self._colar(img, self.lua[max(0, NIVEIS - 1 - rastro)], x, y)
 
-        # legenda
-        if l1 or l2:
-            leg = self._legenda(l1, l2)
+        # legenda (aparece subindo e o texto acende conforme ele fala)
+        if (l1 or l2) and presenca > 0.3:
+            leg = self._legenda(l1, l2, revelar, t)
             if leg is not None:
-                img.alpha_composite(leg, (0, self.topo_legenda))
+                p = _suave((t - self._leg_desde) / 0.28)
+                if p < 1 or some > 0:
+                    leg = leg.copy()
+                    leg.putalpha(leg.getchannel("A").point(lambda v, f=p * (1 - some): int(v * f)))
+                img.alpha_composite(leg, (0, self.topo_legenda + int((1 - p) * 10)))
+        self.custo = self.custo * 0.9 + (_t.perf_counter() - t0) * 0.1
         return img
 
     def _quebrar(self, texto, fonte, largura):
@@ -198,34 +270,63 @@ class Galaxia:
                 atual = palavra
         if atual:
             linhas.append(atual)
-        return linhas[:4]
+        if len(linhas) > 4:                                   # cabe no máximo 4 linhas: corta com reticências
+            linhas = linhas[:4]
+            linhas[3] = linhas[3].rstrip(" .,") + "…"
+        return linhas
 
-    def _legenda(self, l1, l2):
-        if self._legenda_cache[0] == (l1, l2):
-            return self._legenda_cache[1]
+    def _legenda(self, l1, l2, revelar=1.0, t=0.0):
+        if self._leg_layout[0] != (l1, l2):                  # texto novo: refaz o layout e anima a entrada
+            if not self._leg_layout[0] or self._leg_layout[0][1] != l2:
+                self._leg_desde = t
+            self._leg_layout = ((l1, l2), self._montar_layout(l1, l2))
+        total = len(l2)
+        mostrar = total if revelar >= 1 else int(total * max(0.0, revelar))
+        chave = ((l1, l2), mostrar)
+        if self._leg_cache[0] == chave:
+            return self._leg_cache[1]
+        camada = self._desenhar_legenda(self._leg_layout[1], mostrar)
+        self._leg_cache = (chave, camada)
+        return camada
+
+    def _montar_layout(self, l1, l2):
         largura = self.W - 24
-        altura_max = self.H - self.topo_legenda
-        camada = Image.new("RGBA", (self.W, altura_max), (0, 0, 0, 0))
-        d = ImageDraw.Draw(camada)
-        y = 9
-        blocos = []
-        for texto, fonte, cor in ((l1, self.fonte1, (159, 176, 207, 255)), (l2, self.fonte2, (238, 244, 255, 255))):
+        d = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+        y, blocos = 9, []
+        for texto, fonte, cor, resposta in ((l1, self.fonte1, (159, 176, 207, 255), False),
+                                            (l2, self.fonte2, (238, 244, 255, 255), True)):
             if not texto:
                 continue
             for linha in self._quebrar(texto, fonte, largura - 28):
                 caixa = d.textbbox((0, 0), linha, font=fonte)
-                blocos.append((linha, fonte, cor, y))
+                blocos.append((linha, fonte, cor, y, resposta))
                 y += (caixa[3] - caixa[1]) + 6
             y += 2
+        return blocos, y
+
+    def _desenhar_legenda(self, layout, mostrar):
+        blocos, y = layout
+        altura_max = self.H - self.topo_legenda
+        camada = Image.new("RGBA", (self.W, altura_max), (0, 0, 0, 0))
+        d = ImageDraw.Draw(camada)
         fundo = min(y + 6, altura_max - 2)
-        painel = _rgb(self.T["painel"])
-        borda = _rgb(self.T["acento"])
-        d.rounded_rectangle((12, 0, self.W - 12, fundo), radius=14, fill=painel + (205,), outline=borda + (90,), width=1)
-        for linha, fonte, cor, yy in blocos:
+        d.rounded_rectangle((12, 0, self.W - 12, fundo), radius=14, fill=_rgb(self.T["painel"]) + (205,),
+                            outline=_rgb(self.T["acento"]) + (90,), width=1)
+        apagado = (130, 140, 160, 150)
+        restante = mostrar
+        for linha, fonte, cor, yy, resposta in blocos:
             if yy > fundo - 10:
                 break
-            d.text((self.W / 2, yy), linha, font=fonte, fill=cor, anchor="ma")
-        self._legenda_cache = ((l1, l2), camada)
+            if not resposta or restante >= len(linha):
+                d.text((self.W / 2, yy), linha, font=fonte, fill=cor, anchor="ma")
+            else:                                             # parte já falada acesa, o resto apagadinho
+                x0 = self.W / 2 - fonte.getlength(linha) / 2
+                feito = linha[:max(0, restante)]
+                d.text((x0, yy), linha, font=fonte, fill=apagado, anchor="la")
+                if feito:
+                    d.text((x0, yy), feito, font=fonte, fill=cor, anchor="la")
+            if resposta:
+                restante -= len(linha) + 1
         return camada
 
 
@@ -339,7 +440,7 @@ class JanelaTransparente:
                 raise OSError("CreateDIBSection falhou")
             self._velho = self.g.SelectObject(self.mem, self.bmp)
             self.tam = (w, h)
-        dados = img.convert("RGBa").tobytes("raw", "BGRa")       # BGRA com alfa pré-multiplicado
+        dados = img.tobytes("raw", "BGRa")                        # BGRA com alfa pré-multiplicado
         ct.memmove(self.bits, dados, len(dados))
         mistura = self.BLENDFUNCTION(0, 0, max(0, min(255, int(alpha * 255))), 1)
         ok = self.u.UpdateLayeredWindow(self.hwnd, self.tela, ct.byref(wt.POINT(int(x), int(y))),

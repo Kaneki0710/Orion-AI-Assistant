@@ -61,6 +61,7 @@ except Exception:
 
 import config          # noqa: E402
 import jarvis as J     # noqa: E402
+import orion_sons as SONS  # noqa: E402
 
 ARQ_PID = J.DADOS / "orion.pid"
 ARQ_PID.write_text(str(os.getpid()))
@@ -98,16 +99,8 @@ def estado(modo, voce=None, resposta=None):
 #  VOZ (thread de fundo)
 # ============================================================
 def som_dispensar():
-    J.FALANDO.set()
-    try:
-        import winsound
-        winsound.Beep(880, 70)
-        winsound.Beep(600, 90)
-    except Exception:
-        pass
-    finally:
-        time.sleep(0.08)
-        J.FALANDO.clear()
+    """O som de fechar toca quando a sessão termina (ver sessao())."""
+    pass
 
 
 def esperar_fala(ouvido, segundos):
@@ -134,12 +127,14 @@ def transcrever_seguro(wav):
     return ""
 
 
-def responder(comando):
-    """Responde um comando. Devolve False se a conversa deve acabar."""
+def responder(comando, direto=False):
+    """Responde um comando. Devolve False se a conversa deve acabar.
+    direto=True: é o primeiro comando depois de "Hey Orion" (com certeza é com ele, não pode ignorar)."""
     if J.eh_sair(comando):
         J.log(f"SAIR por: {comando}")
         estado("falando", comando, "Desligando. Até mais.")
         J.falar("Desligando. Até mais.")
+        SONS.tocar("desligar", esperar=True)
         E.sair = True
         return False
     if J.eh_dispensa(comando):
@@ -148,7 +143,7 @@ def responder(comando):
         return False
     estado("pensando", comando, "")
     try:
-        resposta = J.perguntar(comando)
+        resposta = J.perguntar(comando, pode_ignorar=not direto)
     except J.RateLimitError:
         resposta = "Meus modelos gratuitos estão no limite agora. Me dá um minutinho."
     except J.APIError as e:
@@ -183,11 +178,18 @@ def sessao(ouvido, comando):
     E.dispensar = False
     if not comando:                       # só chamou o nome
         estado("ouvindo", "", "")
-        J.bip()
+        if config.SONS:
+            SONS.tocar("abrir", esperar=True)     # o som de abrir já avisa que ele está ouvindo
+        else:
+            J.bip()
         comando = proximo_comando(ouvido, config.ESPERA_COMANDO)
+    else:
+        SONS.tocar("abrir")
+    direto = True                          # o 1º comando depois do "Hey Orion" é com certeza com ele
     while comando and not E.sair and not E.dispensar:
         J.log(f"comando: {comando}")
-        continuar = responder(comando)
+        continuar = responder(comando, direto)
+        direto = False
         if J.RECURSOS.DITADO["ativo"]:        # "escreve o que eu falar"
             ditar(ouvido)
             break
@@ -196,6 +198,8 @@ def sessao(ouvido, comando):
         estado("ouvindo", "", None)
         comando = proximo_comando(ouvido, config.CONVERSA_SEGUNDOS)
     E.dispensar = False
+    if not E.sair:
+        SONS.tocar("fechar")
     ouvido.limpar()                      # chamadas repetidas que ficaram na fila não reabrem o orb
     estado("dormindo", "", "")
 
@@ -342,12 +346,14 @@ def transcrever_seguro_forcado(wav):
         return ""
 
 
-from orion_tema import tema, mistura, ESTRELAS, LINHAS, icone_imagem  # noqa: E402
+from orion_tema import tema, mistura, icone_imagem  # noqa: E402
 
 CHAVE_TRANSP = "#010203"
 
 ENTRADA = 0.55   # segundos subindo da barra de tarefas
 SAIDA = 0.30     # segundos afundando de volta
+ENTRADA_GAL = 0.8   # galáxia: "big bang" do centro para fora
+SAIDA_GAL = 0.55    # galáxia: implode girando para o núcleo
 
 
 def ease_out_back(p):
@@ -380,6 +386,7 @@ class App:
         self.pulso_feito = True
         self.escala = 1.0
         self.desloc_atual = None
+        self.t_alvo = None        # compasso da animação
         self.fator = 1.0          # 1 = normal; maior quando está no centro da Área de Trabalho
         self.central = False
         self.gal = None           # visual "Galáxia" (opcional)
@@ -421,49 +428,40 @@ class App:
         c.delete("all")
         s = self.s = float(config.TAMANHO_BOLINHA) * self.fator
         self.R = 58 * s
-        self.W = int(max(2 * self.R + 20, 330 * min(s, 1.2)))
+        f = min(s, 1.4)                       # a legenda cresce só até um limite (orb gigante = letra normal)
+        self.W = int(max(2 * self.R + 20, 340 * f))
         self.cx = self.W / 2
         self.cy = self.R + 8
-        self.H = int(self.cy + self.R + 12 + 120 * min(s, 1.2))
+        self.H = int(self.cy + self.R + 12 + 150 * f)
         c.configure(width=self.W, height=self.H)
         self._posicionar()
         T = self.T = tema()
-        cx, cy, R = self.cx, self.cy, self.R
 
         def oval(**kw):
             return c.create_oval(0, 0, 0, 0, **kw)
 
-        self.i_painel = c.create_oval(cx - R, cy - R, cx + R, cy + R, fill=T["painel"], outline="")
-        self.i_neb = [oval(fill=cor, outline="") for cor in T["neb"]]
-        rnd = random.Random(7)
-        self.fundo = []
-        for _ in range(24):
-            ang, dist = rnd.uniform(0, 2 * math.pi), math.sqrt(rnd.uniform(0.02, 0.85))
-            self.fundo.append((oval(fill=T["estrela"], outline=""), ang, dist, rnd.uniform(0, 6.3), rnd.uniform(0.5, 1.1)))
-        self.i_linhas = [c.create_line(0, 0, 0, 0, fill=T["linha"], width=max(1, 1.2 * s)) for _ in LINHAS]
-        self.i_aneis = [oval(outline=T["acento"], width=max(1, 1.6 * s), state="hidden") for _ in range(5)]
-        self.i_estrelas = []
-        for x, y, tam, tipo in ESTRELAS:
-            cor = {"quente": T["quente"], "fria": T["fria"]}.get(tipo, T["estrela"])
-            if tipo == "cinto":
-                cor = mistura(T["estrela"], T["acento"], 0.45)
-            halo = oval(fill=T["painel"], outline="")      # brilho de fora (fraco)
-            halo2 = oval(fill=T["painel"], outline="")     # brilho de dentro
-            nucleo = oval(fill=cor, outline="")
-            self.i_estrelas.append((halo, halo2, nucleo, cor))
-        self.i_pulsos = [oval(fill=T["acento2"], outline="", state="hidden") for _ in range(6)]
-        self.i_orbita = [oval(fill=T["acento"], outline="", state="hidden") for _ in range(3)]
-        self.i_borda = c.create_oval(cx - R, cy - R, cx + R, cy + R, outline=T["borda"], width=max(1, 1.5 * s))
-        self.i_brilho = c.create_oval(cx - R + 2, cy - R + 2, cx + R - 2, cy + R - 2,
-                                      outline=T["borda"], width=max(1, 1.2 * s))
+        # Orb "Leve": poucas peças e quase todas só mudam de posição (o mais leve possível no tkinter)
+        self.i_painel = oval(fill=T["painel"], outline="")
+        self.i_glow = [oval(fill=T["painel"], outline="") for _ in range(3)]          # brilho interno
+        self.i_aneis = [oval(outline=T["acento"], width=max(1, 1.4 * s), state="hidden") for _ in range(3)]
+        self.i_ondas = [c.create_polygon(0, 0, 0, 0, 0, 0, smooth=True, fill="", outline=cor,
+                                         width=max(1, w * s)) for cor, w in ((T["acento2"], 1.3), (T["acento"], 2.0))]
+        self.i_nucleo = oval(fill=mistura(T["quente"], "#ffffff", 0.35), outline="")
+        self.i_arcos = [c.create_arc(0, 0, 0, 0, style="arc", outline=cor, width=max(1, 2.4 * s), extent=ext,
+                                     state="hidden") for cor, ext in ((T["acento"], 70), (T["acento2"], 40))]
+        self.i_borda = c.create_arc(0, 0, 0, 0, style="arc", outline=T["borda"], width=max(1, 1.6 * s),
+                                    start=90, extent=359.9)
+        self.p_in_atual, self.p_out_atual = 1.0, 0.0
+        self.n_ant = 0.0
         # legenda
         self.i_leg_fundo = c.create_polygon(0, 0, 0, 0, 0, 0, smooth=True, fill=T["painel"], outline=T["borda"],
                                             width=1.5, state="hidden")
         self.i_leg1 = c.create_text(0, 0, text="", fill="#9fb0cf", anchor="n", justify="center",
-                                    font=("Segoe UI", max(8, int(9 * s))), state="hidden")
+                                    font=("Segoe UI", max(8, int(9 * f))), state="hidden")
         self.i_leg2 = c.create_text(0, 0, text="", fill="#eef4ff", anchor="n", justify="center",
-                                    font=("Segoe UI", max(8, int(10 * s))), state="hidden")
+                                    font=("Segoe UI", max(8, int(10 * f))), state="hidden")
         self._cache = {}
+        self._cw = str(c)                       # nome do canvas no Tcl (para o desenho em lote)
         self.legenda_atual = None
         tk_hwnd = getattr(self, "hwnd", None)
         if self._galaxia_ligada():
@@ -596,12 +594,17 @@ class App:
             ruido = max(self.ouvido.ruido, 80)
             return max(0.0, min(1.0, (self.ouvido.nivel - ruido) / (ruido * 5 + 900)))
         if modo == "falando":
+            fala = J.estado_da_fala()            # segue as palavras de verdade da voz
+            if fala:
+                return fala[0]
             return 0.35 + 0.45 * abs(math.sin(t * 8.5)) * (0.6 + 0.4 * math.sin(t * 2.3)) + random.uniform(0, 0.08)
         if modo == "pensando":
             return 0.15 + 0.05 * math.sin(t * 3)
         return 0.1
 
     def quadro(self):
+        """Laço da animação num compasso fixo: o próximo quadro é marcado pela hora certa,
+        não "X ms depois de terminar" (assim não acumula atraso nem fica irregular)."""
         try:
             self._quadro()
         except Exception as e:
@@ -609,7 +612,21 @@ class App:
         if E.sair:
             self.root.after(300, self.root.destroy)
             return
-        self.root.after(33 if self.visivel else 120, self.quadro)
+        agora = time.perf_counter()
+        if not self.visivel:
+            self.t_alvo = None
+            self.root.after(100, self.quadro)
+            return
+        if self.gal is not None and self._galaxia_ligada():
+            intervalo = 1 / 40 if self.gal.custo < 0.012 else 1 / 30      # 40 fps se o PC aguenta
+        else:
+            intervalo = 1 / 40
+        if self.t_alvo is None or agora - self.t_alvo > 0.1:              # começou agora ou atrasou muito
+            self.t_alvo = agora
+        self.t_alvo += intervalo
+        if self.t_alvo < agora:                                            # pula o quadro perdido em vez de correr
+            self.t_alvo = agora + intervalo / 2
+        self.root.after(max(1, int((self.t_alvo - agora) * 1000)), self.quadro)
 
     def _quadro(self):
         if _PEDIDO_CONFIG.exists():          # abriram o Orion.exe de novo -> mostra as Configurações
@@ -645,11 +662,12 @@ class App:
             self.t_saida = t
         self._conferir_tela(t)
 
+        galaxia = self._galaxia_ligada() and self.gal is not None
         # --- entrada: sobe da barra de tarefas com um quique ---
-        p_in = min(1.0, (t - self.t_entrada) / ENTRADA)
+        p_in = min(1.0, (t - self.t_entrada) / (ENTRADA_GAL if galaxia else ENTRADA))
         e_in = ease_out_back(p_in)
         # --- saída: afunda e some ---
-        p_out = min(1.0, (t - self.t_saida) / SAIDA) if self.t_saida else 0.0
+        p_out = min(1.0, (t - self.t_saida) / (SAIDA_GAL if galaxia else SAIDA)) if self.t_saida else 0.0
         if p_out >= 1.0:
             self._alpha(0.0)
             self._mostrar(False)
@@ -663,12 +681,15 @@ class App:
             self.rot += math.sin(t * 0.9) * 0.0015          # a constelação "balança" junto
         desloc_y = (1 - e_in) * sobe + e_out * sobe * 0.7 + flutua_y
         alpha = round(min(1.0, p_in * 2.2) * (1 - e_out), 2)
-        galaxia = self._galaxia_ligada() and self.gal is not None
+        if galaxia:              # a própria galáxia anima a entrada/saída; a janela só sobe um pouquinho
+            desloc_y = (1 - ease_out_back(p_in)) * sobe * 0.35 + flutua_y
+            alpha = round(min(1.0, p_in * 5) * (1 - p_out ** 3), 2)
         if not galaxia:
             self._deslocar(desloc_y, flutua_x)
             self._alpha(alpha)
         respira = 1 + 0.02 * math.sin(t * 2.4)                      # pulsando devagar
-        self.escala = max(0.3, (0.45 + 0.55 * e_in) * (1 - 0.3 * e_out) * respira)
+        self.escala = max(0.3, (0.55 + 0.45 * e_in) * (1 - 0.45 * e_out) * respira)
+        self.p_in_atual, self.p_out_atual = p_in, p_out
 
         # pulso de luz quando termina de chegar
         if p_in >= 1.0 and not self.pulso_feito:
@@ -677,12 +698,19 @@ class App:
             self.nivel = max(self.nivel, 0.9)
 
         alvo = self._nivel_alvo(t, modo if ativo else "dormindo")
-        self.nivel += (alvo - self.nivel) * (0.35 if alvo > self.nivel else 0.12)
+        # suavização pelo tempo real entre quadros (mesma "maciez" a 30 ou 40 fps)
+        dt = max(0.001, min(0.1, t - getattr(self, "t_nivel", t - 0.03)))
+        self.t_nivel = t
+        k = 22 if alvo > self.nivel else 8                    # sobe rápido, desce devagar
+        self.nivel += (alvo - self.nivel) * (1 - math.exp(-k * dt))
         modo_desenho = modo if ativo else "dormindo"
         if galaxia:
             try:
                 l1, l2 = self._textos_legenda(modo_desenho)
-                img = self.gal.desenhar(t, modo_desenho, self.nivel, self.escala, l1, l2)
+                fala = J.estado_da_fala() if modo_desenho == "falando" else None
+                revelar = fala[1] if fala else 1.0
+                img = self.gal.desenhar(t, modo_desenho, self.nivel, 1 + 0.015 * math.sin(t * 2.4), l1, l2,
+                                        entrada=p_in, saida=p_out, revelar=revelar)
                 self.gal_janela.mostrar(img, self.base_x + int(flutua_x), self.base_y + int(desloc_y), alpha)
             except Exception as e:
                 self._desligar_galaxia(e)
@@ -691,91 +719,88 @@ class App:
         self.desenhar(t, modo_desenho)
 
     def desenhar(self, t, modo):
-        c, s, cx, cy, T, n = self.c, self.s, self.cx, self.cy, self.T, self.nivel
+        """Orb Leve: disco de vidro escuro, anel de onda que segue a voz, spinner ao pensar."""
+        cx, cy, T = self.cx, self.cy, self.T
+        lote = self._lote = []                 # tudo vira UM comando para o tkinter (bem mais leve e liso)
+        co, cfg = self._co, self._cfg_lote
+        n = max(0.0, min(1.0, self.nivel))
         R = self.R * self.escala
-        c.coords(self.i_painel, cx - R, cy - R, cx + R, cy + R)
-        c.coords(self.i_borda, cx - R, cy - R, cx + R, cy + R)
-        c.coords(self.i_brilho, cx - R + 2, cy - R + 2, cx + R - 2, cy + R - 2)
+        q = round(n * 20) / 20                                   # cor muda em degraus (menos itemconfigure)
+        co(self.i_painel, cx - R, cy - R, cx + R, cy + R)
 
-        # nebulosa respirando
-        for k, item in enumerate(self.i_neb):
-            rr = R * (0.62 - k * 0.12) * (1 + 0.04 * math.sin(t * 0.7 + k))
-            ox = R * 0.18 * math.sin(t * 0.21 + k * 2.1)
-            oy = R * 0.14 * math.cos(t * 0.17 + k * 1.3)
-            c.coords(item, cx + ox - rr, cy + oy - rr, cx + ox + rr, cy + oy + rr)
+        # brilho interno respirando com a voz
+        for k, (item, raio, base, ganho, cor) in enumerate(zip(
+                self.i_glow, (0.80, 0.58, 0.36), (0.06, 0.11, 0.17), (0.12, 0.20, 0.36),
+                (T["acento"], T["acento"], mistura(T["acento"], "#ffffff", 0.35)))):
+            rr = R * raio * (1 + 0.05 * q + 0.015 * math.sin(t * 1.6 + k))
+            co(item, cx - rr, cy - rr, cx + rr, cy + rr)
+            cfg(item, fill=mistura(T["painel"], cor, round(base + ganho * q, 2)))
 
-        # estrelas de fundo piscando
-        for item, ang, dist, fase, tam in self.fundo:
-            x, y = cx + math.cos(ang) * dist * R, cy + math.sin(ang) * dist * R
-            brilho = 0.25 + 0.35 * (0.5 + 0.5 * math.sin(t * 1.7 * tam + fase))
-            r0 = 0.7 * s * tam
-            c.coords(item, x - r0, y - r0, x + r0, y + r0)
-            self._cfg(item, fill=mistura(T["painel"], T["estrela"], round(brilho, 2)))
+        # anel de onda: duas linhas fechadas que se deformam com a intensidade da voz
+        amp = R * (0.025 + 0.17 * n) * (1.6 - 0.6 * self.p_in_atual)
+        vel = {"pensando": 0.6, "falando": 1.3, "ouvindo": 1.0}.get(modo, 0.7)
+        for k, item in enumerate(self.i_ondas):
+            base = R * (0.60 - 0.04 * k)
+            fase = t * vel + k * 1.7
+            a = amp * (0.7 if k == 0 else 1.0)
+            pts = []
+            for i in range(48):
+                th = i * 0.1308997                                # 2*pi/48
+                r = base + a * (0.55 * math.sin(3 * th + fase * 2.1) + 0.3 * math.sin(5 * th - fase * 3.3)
+                                + 0.15 * math.sin(8 * th + fase * 5.0))
+                pts += (cx + r * math.cos(th), cy + r * math.sin(th))
+            co(item, *pts)
 
-        # constelação (gira devagar; rápido quando pensa)
-        self.rot += (0.9 if modo == "pensando" else 0.05) * 0.033
-        cr, sr = math.cos(self.rot), math.sin(self.rot)
-        esc = R * 0.68
-        pts = [(cx + (x * cr - y * sr) * esc, cy + (x * sr + y * cr) * esc) for x, y, _, _ in ESTRELAS]
+        # núcleo
+        rn = R * (0.07 + 0.07 * n)
+        co(self.i_nucleo, cx - rn, cy - rn, cx + rn, cy + rn)
 
-        cor_linha = mistura(T["linha"], T["acento"], round(n * 0.9, 2))
-        for item, (a, b) in zip(self.i_linhas, LINHAS):
-            c.coords(item, *pts[a], *pts[b])
-            self._cfg(item, fill=cor_linha)
+        # spinner quando está pensando
+        for k, item in enumerate(self.i_arcos):
+            if modo == "pensando":
+                rr = R * (0.84 - 0.08 * k)
+                co(item, cx - rr, cy - rr, cx + rr, cy + rr)
+                lote.append(f"{self._cw} itemconfigure {item} -start {(-t * 260 if k == 0 else t * 170) % 360:.1f}")
+                cfg(item, state="normal")
+            else:
+                cfg(item, state="hidden")
 
-        fundo_neb = mistura(T["painel"], T["neb"][1], 0.5)
-        for k, ((halo, halo2, nucleo, cor), (x, y), (_, _, tam, tipo)) in enumerate(zip(self.i_estrelas, pts, ESTRELAS)):
-            pisca = 0.5 + 0.5 * math.sin(t * 2.3 + k * 1.7)
-            forca = n * (1.0 if tipo == "cinto" else 0.55)          # o cinto reage mais à voz
-            r0 = tam * s * (0.85 + 0.3 * forca)
-            r1 = r0 * (1.7 + 0.3 * pisca + 0.8 * forca)
-            r2 = r0 * (2.2 + 0.3 * pisca + 1.3 * forca)
-            c.coords(halo, x - r2, y - r2, x + r2, y + r2)
-            c.coords(halo2, x - r1, y - r1, x + r1, y + r1)
-            c.coords(nucleo, x - r0, y - r0, x + r0, y + r0)
-            self._cfg(halo, fill=mistura(fundo_neb, cor, round(0.10 + 0.12 * forca + 0.04 * pisca, 2)))
-            self._cfg(halo2, fill=mistura(fundo_neb, cor, round(0.28 + 0.22 * forca + 0.06 * pisca, 2)))
-
-        # ondas de sonar saindo do centro (sua voz / a voz dele)
-        if modo in ("ouvindo", "falando") and n > (0.22 if modo == "ouvindo" else 0.5) and t - self.ultimo_anel > 0.28:
+        # ondas saindo a cada "batida" da voz
+        batida = n > (0.3 if modo == "ouvindo" else 0.7) and self.n_ant <= (0.3 if modo == "ouvindo" else 0.7)
+        if modo in ("ouvindo", "falando") and batida and t - self.ultimo_anel > 0.25:
             self.aneis.append(t)
             self.ultimo_anel = t
-        self.aneis = sorted(b for b in self.aneis if t - b < 1.2)[-len(self.i_aneis):]
+        self.n_ant = n
+        self.aneis = sorted(b for b in self.aneis if t - b < 0.9)[-len(self.i_aneis):]
         for k, item in enumerate(self.i_aneis):
             if k < len(self.aneis):
-                idade = (t - self.aneis[k]) / 1.2
-                rr = R * (0.3 + 0.68 * idade)
-                c.coords(item, cx - rr, cy - rr, cx + rr, cy + rr)
-                self._cfg(item, state="normal", outline=mistura(T["acento"], T["painel"], round(idade ** 0.8, 2)))
+                idade = (t - self.aneis[k]) / 0.9
+                rr = R * (0.62 + 0.36 * (1 - (1 - idade) ** 3))
+                co(item, cx - rr, cy - rr, cx + rr, cy + rr)
+                cfg(item, state="normal", outline=mistura(T["acento"], T["painel"], round(idade, 1)))
             else:
-                self._cfg(item, state="hidden")
+                cfg(item, state="hidden")
 
-        # pulsos de luz correndo pelas linhas quando ele fala
-        for k, item in enumerate(self.i_pulsos):
-            if modo == "falando":
-                a, b = LINHAS[(k * 3) % len(LINHAS)]
-                f = (t * 0.8 + k * 0.37) % 1.0
-                x = pts[a][0] + (pts[b][0] - pts[a][0]) * f
-                y = pts[a][1] + (pts[b][1] - pts[a][1]) * f
-                rp = 1.7 * s
-                c.coords(item, x - rp, y - rp, x + rp, y + rp)
-                self._cfg(item, state="normal")
-            else:
-                self._cfg(item, state="hidden")
-
-        # luas orbitando quando está pensando
-        for k, item in enumerate(self.i_orbita):
-            if modo == "pensando":
-                ang = t * 2.6 + k * 2.094
-                x, y = cx + math.cos(ang) * R * 0.88, cy + math.sin(ang) * R * 0.88
-                ro = (2.2 - k * 0.4) * s
-                c.coords(item, x - ro, y - ro, x + ro, y + ro)
-                self._cfg(item, state="normal")
-            else:
-                self._cfg(item, state="hidden")
-
-        self._cfg(self.i_brilho, outline=mistura(T["borda"], T["acento"], round(0.15 + n * 0.85, 2)))
+        # borda: se "desenha" ao abrir e se recolhe ao fechar
+        varre = 359.9 * min(1.0, self.p_in_atual * 1.3) * (1 - self.p_out_atual)
+        rb = R - 1
+        co(self.i_borda, cx - rb, cy - rb, cx + rb, cy + rb)
+        lote.append(f"{self._cw} itemconfigure {self.i_borda} -extent {max(0.1, varre):.2f} "
+                    f"-start {90 - t * 20 * (1 - self.p_in_atual):.2f}")
+        cfg(self.i_borda, outline=mistura(T["borda"], T["acento"], round(0.2 + 0.8 * q, 2)))
+        if lote:
+            self.c.tk.eval("\n".join(lote))
         self._legenda(modo)
+
+    def _co(self, item, *pontos):
+        self._lote.append(f"{self._cw} coords {item} " + " ".join(f"{v:.1f}" for v in pontos))
+
+    def _cfg_lote(self, item, **kw):
+        """Como _cfg (só quando muda), mas entra no lote do quadro."""
+        chave = tuple(sorted(kw.items()))
+        if self._cache.get(item) != chave:
+            self._cache[item] = chave
+            self._lote.append(f"{self._cw} itemconfigure {item} " + " ".join(f"-{k} {{{v}}}" for k, v in kw.items()))
 
     def _textos_legenda(self, modo):
         l1, l2 = "", ""
@@ -800,8 +825,9 @@ class App:
             for i in (self.i_leg_fundo, self.i_leg1, self.i_leg2):
                 self._cfg(i, state="hidden")
             return
-        largura = self.W - 24
+        largura = min(self.W - 24, int(440 * min(self.s, 1.4)))
         topo = self.cy + self.R + 10
+        x1, x2 = self.cx - largura / 2, self.cx + largura / 2
         y = topo + 9
         for item, texto in ((self.i_leg1, l1), (self.i_leg2, l2)):
             if texto:
@@ -814,7 +840,7 @@ class App:
                 c.itemconfigure(item, text="")
                 self._cfg(item, state="hidden")
         fundo = min(y + 6, self.H - 2)
-        x1, x2, r = 12, self.W - 12, 14
+        r = 14
         pts = [x1 + r, topo, x2 - r, topo, x2, topo, x2, topo + r, x2, fundo - r, x2, fundo,
                x2 - r, fundo, x1 + r, fundo, x1, fundo, x1, fundo - r, x1, topo + r, x1, topo]
         c.coords(self.i_leg_fundo, *pts)
@@ -851,6 +877,7 @@ def iniciar_bandeja():
         E.pedir_pausa = True
 
     def sair(icon, item):
+        SONS.tocar("desligar", esperar=True)
         E.sair = True
         icon.stop()
 
@@ -879,11 +906,30 @@ def _corrigir_atalho_inicio():
 
 
 if __name__ == "__main__":
+    # Animação lisa: o relógio do Windows passa a acordar o programa a cada 1 ms (em vez de 15,6 ms)
+    # e a animação consegue a vez com mais frequência quando outras partes (voz, rede) estão trabalhando.
+    try:
+        ctypes.windll.winmm.timeBeginPeriod(1)
+        import atexit
+        atexit.register(lambda: ctypes.windll.winmm.timeEndPeriod(1))
+    except Exception:
+        pass
+    sys.setswitchinterval(0.0005)
     if J.CAMINHOS.MIGROU:
         J.log("pasta reorganizada (app/, dados/, ferramentas/); arquivos velhos em _versao_antiga/")
         threading.Thread(target=_corrigir_atalho_inicio, daemon=True).start()
     APP = App()
     APP.bandeja = iniciar_bandeja()
+    APP.E = E
+    SONS.preparar()                                # gera os efeitos sonoros em segundo plano
+    if not config.ja_escolheu("CONFIGURADO"):      # primeira vez: "Vamos configurar o seu Orion"
+        def _configurar():
+            try:
+                import orion_config_ui
+                orion_config_ui.configurar_orion(APP)
+            except Exception as e:
+                J.log(f"erro na configuração inicial: {e!r}")
+        APP.root.after(1200, _configurar)
     iniciar_atalho()
     threading.Thread(target=loop_voz, daemon=True).start()
     try:
