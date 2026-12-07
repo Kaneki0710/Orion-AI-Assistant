@@ -212,14 +212,24 @@ def chat(**dados):
 #  MEMÓRIA
 # ============================================================
 def carregar_json(arq, padrao):
+    if not arq.exists():
+        return padrao
     try:
         return json.loads(arq.read_text(encoding="utf-8"))
     except Exception:
+        # arquivo estragado: guarda uma cópia antes de seguir, para nunca perder a memória sem querer
+        try:
+            arq.replace(arq.with_name(f"{arq.stem}.corrompido_{int(time.time())}{arq.suffix}"))
+        except Exception:
+            pass
         return padrao
 
 
 def salvar_json(arq, dados):
-    arq.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
+    """Grava num arquivo temporário e troca no final: se o PC desligar no meio, o original fica inteiro."""
+    tmp = arq.with_name(arq.name + ".tmp")
+    tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, arq)
 
 
 memoria = carregar_json(ARQ_MEMORIA, [])          # lista de fatos sobre você
@@ -235,6 +245,9 @@ Memória do usuário:
 {fatos}
 Regras: fatos pessoais duradouros ou "lembra que" -> salvar_memoria. Programa já aberto -> focar janela. Só feche janelas/abra .exe se ele pedir claro (exe: confirme antes). Leia antes de editar. Nunca apague arquivos. Não fale caminhos inteiros.
 Se perguntarem de erros/log: existe o arquivo orion_log.txt na pasta do programa com tudo que você ouviu e fez.
+{RECURSOS.REGRAS}
+Configurações do PC: pode mudar tema, papel de parede e abrir páginas de configuração. Resolução/Hz e plano de energia pedem confirmação (fale a pergunta que a ferramenta devolver). NÃO pode mexer em firewall, antivírus, contas, drivers, registro ou segurança: ofereça abrir_configuracao da página certa.
+Desligar/reiniciar/suspender o PC: use desligar_pc, fale a pergunta que ela devolver e só confirme se ele disser sim na mensagem seguinte.
 Faça TODAS as ações que o usuário pediu na frase (ex: "passa pro monitor principal e maximiza" = mover_janela_monitor + controlar_janela maximizar).
 Código: escreva arquivos completos; para testar use executar_codigo e, se der erro, corrija e rode de novo (no máximo 2 vezes). Programa com input/Scanner: rode com janela=true. Rode exatamente o arquivo que você acabou de criar/alterar. Na voz só resuma o que fez, NUNCA leia código.
 Arquivos: na busca passe só o nome (pode ser aproximado). Use o caminho exatamente como a busca devolveu.
@@ -328,7 +341,7 @@ def rodar_script(nome):
 APELIDOS_JANELA = {
     "vs code": "code", "vscode": "code", "visual studio code": "code",
     "explorador": "explorer", "explorador de arquivos": "explorer", "pastas": "explorer",
-    "navegador": "chrome", "google": "chrome", "spotify": "spotify",
+    "navegador": "msedge", "edge": "msedge", "microsoft edge": "msedge", "google": "chrome", "spotify": "spotify",
 }
 
 
@@ -399,13 +412,19 @@ def _achar_janela(nome):
             if j[0] == fg:
                 return j
         return lista[0]
+    alvo = re.sub(r"^(o|a|os|as|do|da|no|na|janela( do| da)?|programa)\s+", "", _normalizar(alvo)).strip()
     alvo = APELIDOS_JANELA.get(alvo, alvo)
     for j in lista:  # primeiro pelo nome do programa
         if alvo == j[2] or alvo in j[2]:
             return j
     for j in lista:  # depois pelo título
-        if alvo in j[1].lower():
+        if alvo in _normalizar(j[1]):
             return j
+    c = _compacto(alvo)          # "vscode", "visual studio code", "whats app"...
+    if len(c) >= 3:
+        for j in lista:
+            if c in _compacto(j[2]) or c in _compacto(j[1]):
+                return j
     return None
 
 
@@ -451,7 +470,7 @@ def controlar_janela(acao, janela="atual"):
 
 # ---------- Monitores (igual Win + Shift + setas) ----------
 def _monitores():
-    """Lista (handle, área útil, é_principal) dos monitores, da esquerda para a direita."""
+    """Lista (handle, área útil, é_principal, área total) dos monitores, da esquerda para a direita."""
     ctypes, wintypes, u, k = _win()
 
     class MONITORINFO(ctypes.Structure):
@@ -466,8 +485,9 @@ def _monitores():
         mi = MONITORINFO()
         mi.cbSize = ctypes.sizeof(mi)
         u.GetMonitorInfoW(hm, ctypes.byref(mi))
-        w = mi.rcWork
-        lista.append((int(hm or 0), (w.left, w.top, w.right, w.bottom), bool(mi.dwFlags & 1)))
+        w, m = mi.rcWork, mi.rcMonitor
+        lista.append((int(hm or 0), (w.left, w.top, w.right, w.bottom), bool(mi.dwFlags & 1),
+                      (m.left, m.top, m.right, m.bottom)))
         return True
 
     u.EnumDisplayMonitors(None, None, PROC(cb), 0)
@@ -477,18 +497,59 @@ def _monitores():
 
 def mover_janela_monitor(janela="atual", destino="proximo"):
     try:
-        ctypes, wintypes, u, k = _win()
+        _win()
     except Exception:
         return "Isso só funciona no Windows."
     j = _achar_janela(janela)
     if not j:
         return f"Não achei janela com '{janela}'. {listar_janelas()}"
-    hwnd, titulo, _ = j
+    return _mover_hwnd(j[0], j[1], destino)
+
+
+def _monitor_da_janela(h, mons):
+    ctypes, wintypes, u, k = _win()
+    u.MonitorFromWindow.restype = wintypes.HMONITOR
+    u.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    hm = int(u.MonitorFromWindow(h, 2) or 0)
+    return next((i for i, m in enumerate(mons) if m[0] == hm), 0)
+
+
+def _escolher_monitor(destino, atual, mons):
+    d = _normalizar(str(destino)).strip()
+    numeros = {"um": 1, "primeiro": 1, "dois": 2, "segundo": 2, "tres": 3, "terceiro": 3}
+    numero = re.search(r"\d+", d)
+    principal = next((i for i, m in enumerate(mons) if m[2]), 0)
+    if numero:
+        return max(0, min(len(mons) - 1, int(numero.group()) - 1))
+    if any(p in d for p in ("principal", "primario", "main")):
+        return principal
+    if "outro" in d:
+        return (atual + 1) % len(mons) if len(mons) > 2 else 1 - atual
+    if any(p in d for p in ("secundario", "segundo")):
+        if not mons[atual][2] and len(mons) == 2:
+            return atual                                   # já está no secundário
+        return next((i for i, m in enumerate(mons) if not m[2] and i != atual), (atual + 1) % len(mons))
+    if "esquerd" in d:
+        return (atual - 1) % len(mons)
+    for nome, n in numeros.items():
+        if re.search(rf"\b{nome}\b", d) and n <= len(mons):
+            return n - 1
+    return (atual + 1) % len(mons)                     # direita / próximo
+
+
+def _mover_hwnd(hwnd, titulo, destino="proximo"):
+    """Move uma janela específica para outro monitor e confere se ela chegou mesmo.
+
+    1º jeito: muda a posição salva da janela (o que o Windows usa para maximizar/restaurar).
+    2º jeito: restaura e move com SetWindowPos.
+    3º jeito: o atalho do próprio Windows (Win+Shift+setas) com a janela em foco.
+    """
+    ctypes, wintypes, u, k = _win()
     h = wintypes.HWND(hwnd)
-    # trabalha em pixels reais de cada monitor (monitores com zoom diferente)
     antigo = None
-    try:
+    try:                                     # pixels reais de cada monitor (zoom diferente em cada um)
         u.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+        u.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
         antigo = u.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
     except Exception:
         pass
@@ -496,24 +557,11 @@ def mover_janela_monitor(janela="atual", destino="proximo"):
         mons = _monitores()
         if len(mons) < 2:
             return "Só tem um monitor ligado."
-        u.MonitorFromWindow.restype = wintypes.HMONITOR
-        atual_h = int(u.MonitorFromWindow(h, 2) or 0)
-        atual = next((i for i, m in enumerate(mons) if m[0] == atual_h), 0)
-        d = _normalizar(str(destino)).strip()
-        numero = re.search(r"\d+", d)
-        if numero:
-            alvo = max(0, min(len(mons) - 1, int(numero.group()) - 1))
-        elif any(p in d for p in ("principal", "primario", "primeiro", "main")):
-            alvo = next(i for i, m in enumerate(mons) if m[2])
-        elif any(p in d for p in ("secundario", "segundo", "outro")):
-            alvo = next((i for i, m in enumerate(mons) if not m[2] and i != atual),
-                        next(i for i, m in enumerate(mons) if i != atual))
-        elif "esquerd" in d:
-            alvo = (atual - 1) % len(mons)
-        else:                                           # direita / próximo
-            alvo = (atual + 1) % len(mons)
+        atual = _monitor_da_janela(h, mons)
+        alvo = _escolher_monitor(destino, atual, mons)
         if alvo == atual:
             return "A janela já está nesse monitor."
+        nome = "principal" if mons[alvo][2] else ("secundário" if len(mons) == 2 else f"{alvo + 1}")
 
         class WINDOWPLACEMENT(ctypes.Structure):
             _fields_ = [("length", wintypes.UINT), ("flags", wintypes.UINT), ("showCmd", wintypes.UINT),
@@ -523,25 +571,66 @@ def mover_janela_monitor(janela="atual", destino="proximo"):
         wp = WINDOWPLACEMENT()
         wp.length = ctypes.sizeof(wp)
         u.GetWindowPlacement(h, ctypes.byref(wp))
-        maximizada = wp.showCmd == 3
-        if u.IsIconic(h) or maximizada:
-            u.ShowWindow(h, 9)                            # restaura para poder mover
-        r = wintypes.RECT()
-        u.GetWindowRect(h, ctypes.byref(r))
+        maximizada = wp.showCmd == 3 or bool(u.IsZoomed(h))
+
+        # posição salva vem em "coordenadas da área de trabalho" (relativas à área útil do principal)
+        princ = next(m for m in mons if m[2])
+        dx, dy = princ[1][0] - princ[3][0], princ[1][1] - princ[3][1]
+        r = wp.rcNormalPosition
+        sl, st, sr, sb = r.left + dx, r.top + dy, r.right + dx, r.bottom + dy
         ox, oy, ox2, oy2 = mons[atual][1]
         nx, ny, nx2, ny2 = mons[alvo][1]
-        larg, alt = r.right - r.left, r.bottom - r.top
-        # mesma posição proporcional no outro monitor, sem passar do tamanho dele
-        larg2 = min(larg, nx2 - nx)
-        alt2 = min(alt, ny2 - ny)
-        fx = (r.left - ox) / max(1, (ox2 - ox) - larg) if (ox2 - ox) > larg else 0
-        fy = (r.top - oy) / max(1, (oy2 - oy) - alt) if (oy2 - oy) > alt else 0
+        larg, alt = max(200, sr - sl), max(150, sb - st)
+        larg2, alt2 = min(larg, nx2 - nx), min(alt, ny2 - ny)
+        fx = (sl - ox) / ((ox2 - ox) - larg) if (ox2 - ox) > larg else 0.5
+        fy = (st - oy) / ((oy2 - oy) - alt) if (oy2 - oy) > alt else 0.5
         x = nx + int(max(0, min(1, fx)) * max(0, (nx2 - nx) - larg2))
         y = ny + int(max(0, min(1, fy)) * max(0, (ny2 - ny) - alt2))
-        u.SetWindowPos(h, None, x, y, larg2, alt2, 0x0004 | 0x0010)   # sem mudar ordem / sem roubar foco
+
+        def chegou():
+            time.sleep(0.15)
+            return _monitor_da_janela(h, mons) == alvo
+
+        # 1) posição salva + mostrar de novo (maximizada continua maximizada, agora no outro monitor)
+        wp.rcNormalPosition = wintypes.RECT(x - dx, y - dy, x - dx + larg2, y - dy + alt2)
+        wp.flags = 0
+        wp.showCmd = 3 if maximizada else 4               # 4 = normal sem roubar o foco
         if maximizada:
-            u.ShowWindow(h, 3)
-        nome = "principal" if mons[alvo][2] else f"{alvo + 1}"
+            u.ShowWindow(h, 4)                            # sai do maximizado antes, senão alguns apps ignoram
+        u.SetWindowPlacement(h, ctypes.byref(wp))
+        ok = chegou()
+
+        # 2) restaura e move na marra
+        if not ok:
+            u.ShowWindow(h, 9)
+            u.SetWindowPos(h, None, x, y, larg2, alt2, 0x0004 | 0x0010)
+            if maximizada:
+                u.ShowWindow(h, 3)
+            ok = chegou()
+
+        # 3) atalho do Windows: Win+Shift+seta com a janela em foco
+        if not ok:
+            try:
+                u.keybd_event(0x12, 0, 0, 0)              # Alt solto libera o SetForegroundWindow
+                u.keybd_event(0x12, 0, 2, 0)
+                u.SetForegroundWindow(h)
+                time.sleep(0.2)
+                seta = 0x25 if mons[alvo][1][0] < mons[atual][1][0] else 0x27
+                for _ in range(len(mons) - 1):
+                    for tecla in (0x5B, 0x10, seta):
+                        u.keybd_event(tecla, 0, 1 if tecla == seta else 0, 0)
+                    for tecla in (seta, 0x10, 0x5B):
+                        u.keybd_event(tecla, 0, (1 if tecla == seta else 0) | 2, 0)
+                    if chegou():
+                        break
+                ok = chegou()
+            except Exception as e:
+                log(f"mover monitor (atalho) falhou: {e!r}")
+
+        if not ok:
+            log(f"não consegui mover '{titulo}' para o monitor {nome}")
+            return (f"Não consegui mover a janela '{titulo[:40]}'. Se esse programa estiver aberto como administrador, "
+                    "o Windows não deixa o Orion mexer nele.")
         print(f"   🖥️ {titulo} -> monitor {nome}")
         return f"Pronto, mandei para o monitor {nome}."
     finally:
@@ -550,6 +639,335 @@ def mover_janela_monitor(janela="atual", destino="proximo"):
                 u.SetThreadDpiAwarenessContext(ctypes.c_void_p(antigo))
             except Exception:
                 pass
+
+
+# ---------- Desligar / reiniciar / suspender o PC ----------
+def desligar_pc(acao="desligar", confirmado=False):
+    """Sempre pede confirmação na fala seguinte e dá 30 s para cancelar."""
+    import subprocess as sp
+    sem_janela = getattr(sp, "CREATE_NO_WINDOW", 0)
+    acao = (acao or "desligar").lower()
+    if acao == "cancelar":
+        PENDENTE_PC.clear()
+        r = sp.run(["shutdown", "/a"], capture_output=True, creationflags=sem_janela)
+        return "Cancelado, o PC não vai mais desligar." if r.returncode == 0 else "Não tinha nenhum desligamento marcado."
+    verbos = {"desligar": "desligar", "reiniciar": "reiniciar", "suspender": "suspender"}
+    if acao not in verbos:
+        return "Ação inválida."
+    pronto = (confirmado and PENDENTE_PC.get("acao") == acao and PENDENTE_PC.get("turno", TURNO) < TURNO)
+    if not pronto:
+        PENDENTE_PC.clear()
+        PENDENTE_PC.update(acao=acao, turno=TURNO)
+        return (f"AINDA NÃO FEITO. Pergunte ao usuário exatamente: 'Tem certeza que quer {verbos[acao]} o PC? "
+                f"Salve o que estiver aberto.' e espere ele responder.")
+    PENDENTE_PC.clear()
+    log(f"PC: {acao} confirmado pelo usuário")
+    if acao == "desligar":
+        sp.run(["shutdown", "/s", "/t", "30", "/c", "Orion: desligando em 30 segundos."], creationflags=sem_janela)
+        return "Desligando em 30 segundos. Se mudar de ideia, diga: cancela o desligamento."
+    if acao == "reiniciar":
+        sp.run(["shutdown", "/r", "/t", "30", "/c", "Orion: reiniciando em 30 segundos."], creationflags=sem_janela)
+        return "Reiniciando em 30 segundos. Se mudar de ideia, diga: cancela o desligamento."
+    # suspender: espera 5 s para dar tempo de ele terminar de falar
+    sp.Popen(["powershell", "-NoProfile", "-Command",
+              "Start-Sleep 5; Add-Type -AssemblyName System.Windows.Forms; "
+              "[System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)"],
+             creationflags=sem_janela)
+    return "Suspendendo o PC em 5 segundos."
+
+
+# ---------- Configurações do PC ----------
+# Livres: tema, abrir páginas de configuração, papel de parede.
+# Pedem confirmação: resolução/frequência do monitor (volta sozinha em 15 s), plano de energia.
+# Bloqueadas: firewall, antivírus, contas, drivers, segurança -> só abre a página para o usuário.
+
+def _confirmar(chave, pergunta, confirmado):
+    """Devolve None se pode fazer; senão a mensagem pedindo para a IA perguntar ao usuário."""
+    if confirmado and PENDENTE_CFG.get("chave") == chave and PENDENTE_CFG.get("turno", TURNO) < TURNO:
+        PENDENTE_CFG.clear()
+        return None
+    PENDENTE_CFG.clear()
+    PENDENTE_CFG.update(chave=chave, turno=TURNO)
+    return f"AINDA NÃO FEITO. Pergunte ao usuário exatamente: '{pergunta}' e espere ele responder."
+
+
+def _devmode():
+    import ctypes
+    from ctypes import wintypes
+
+    class DEVMODEW(ctypes.Structure):
+        _fields_ = [("dmDeviceName", ctypes.c_wchar * 32), ("dmSpecVersion", wintypes.WORD),
+                    ("dmDriverVersion", wintypes.WORD), ("dmSize", wintypes.WORD), ("dmDriverExtra", wintypes.WORD),
+                    ("dmFields", wintypes.DWORD), ("dmPositionX", wintypes.LONG), ("dmPositionY", wintypes.LONG),
+                    ("dmDisplayOrientation", wintypes.DWORD), ("dmDisplayFixedOutput", wintypes.DWORD),
+                    ("dmColor", ctypes.c_short), ("dmDuplex", ctypes.c_short), ("dmYResolution", ctypes.c_short),
+                    ("dmTTOption", ctypes.c_short), ("dmCollate", ctypes.c_short), ("dmFormName", ctypes.c_wchar * 32),
+                    ("dmLogPixels", wintypes.WORD), ("dmBitsPerPel", wintypes.DWORD), ("dmPelsWidth", wintypes.DWORD),
+                    ("dmPelsHeight", wintypes.DWORD), ("dmDisplayFlags", wintypes.DWORD),
+                    ("dmDisplayFrequency", wintypes.DWORD), ("dmICMMethod", wintypes.DWORD),
+                    ("dmICMIntent", wintypes.DWORD), ("dmMediaType", wintypes.DWORD), ("dmDitherType", wintypes.DWORD),
+                    ("dmReserved1", wintypes.DWORD), ("dmReserved2", wintypes.DWORD),
+                    ("dmPanningWidth", wintypes.DWORD), ("dmPanningHeight", wintypes.DWORD)]
+
+    dm = DEVMODEW()
+    dm.dmSize = ctypes.sizeof(DEVMODEW)
+    return dm
+
+
+def _telas():
+    """Monitores ligados, da esquerda para a direita: (nome_windows, é_principal, modelo, modo_atual)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class DISPLAY_DEVICEW(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("DeviceName", ctypes.c_wchar * 32), ("DeviceString", ctypes.c_wchar * 128),
+                    ("StateFlags", wintypes.DWORD), ("DeviceID", ctypes.c_wchar * 128), ("DeviceKey", ctypes.c_wchar * 128)]
+
+    u = ctypes.windll.user32
+    telas, i = [], 0
+    while True:
+        dd = DISPLAY_DEVICEW()
+        dd.cb = ctypes.sizeof(dd)
+        if not u.EnumDisplayDevicesW(None, i, ctypes.byref(dd), 0):
+            break
+        i += 1
+        if not dd.StateFlags & 0x1:            # não está ligado à área de trabalho
+            continue
+        modelo = DISPLAY_DEVICEW()
+        modelo.cb = ctypes.sizeof(modelo)
+        nome_modelo = dd.DeviceString
+        if u.EnumDisplayDevicesW(dd.DeviceName, 0, ctypes.byref(modelo), 0) and modelo.DeviceString:
+            nome_modelo = modelo.DeviceString
+        dm = _devmode()
+        u.EnumDisplaySettingsW(dd.DeviceName, -1, ctypes.byref(dm))    # -1 = modo atual
+        telas.append((dd.DeviceName, bool(dd.StateFlags & 0x4), nome_modelo,
+                      (dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayFrequency), dm.dmPositionX))
+    telas.sort(key=lambda t: t[4])
+    return [t[:4] for t in telas]
+
+
+def _escolher_tela(monitor):
+    telas = _telas()
+    if not telas:
+        return None, "Não achei nenhum monitor."
+    m = _normalizar(str(monitor or "principal"))
+    numero = re.search(r"\d+", m)
+    if numero and 1 <= int(numero.group()) <= len(telas):
+        return telas[int(numero.group()) - 1], None
+    if any(p in m for p in ("secundario", "segundo", "outro")):
+        outros = [t for t in telas if not t[1]]
+        return (outros[0], None) if outros else (None, "Só tem um monitor.")
+    return next((t for t in telas if t[1]), telas[0]), None
+
+
+def listar_monitores():
+    try:
+        telas = _telas()
+    except Exception:
+        return "Isso só funciona no Windows."
+    return "; ".join(f"Monitor {i + 1}{' (principal)' if p else ''}: {modelo}, {w}x{h} a {hz} Hz"
+                     for i, (_, p, modelo, (w, h, hz)) in enumerate(telas))
+
+
+def _modos(nome):
+    import ctypes
+    modos, i = set(), 0
+    while True:
+        dm = _devmode()
+        if not ctypes.windll.user32.EnumDisplaySettingsW(nome, i, ctypes.byref(dm)):
+            break
+        i += 1
+        if dm.dmBitsPerPel >= 24:
+            modos.add((dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayFrequency))
+    return modos
+
+
+def listar_resolucoes(monitor="principal"):
+    try:
+        tela, erro = _escolher_tela(monitor)
+    except Exception:
+        return "Isso só funciona no Windows."
+    if erro:
+        return erro
+    por_res = {}
+    for w, h, hz in _modos(tela[0]):
+        por_res.setdefault((w, h), set()).add(hz)
+    lista = sorted(por_res.items(), key=lambda x: -(x[0][0] * x[0][1]))[:14]
+    return f"{tela[2]} (atual {tela[3][0]}x{tela[3][1]} a {tela[3][2]} Hz). Disponíveis: " + "; ".join(
+        f"{w}x{h} ({', '.join(str(z) for z in sorted(hz))} Hz)" for (w, h), hz in lista)
+
+
+def _aplicar_modo(nome, w, h, hz):
+    import ctypes
+    dm = _devmode()
+    ctypes.windll.user32.EnumDisplaySettingsW(nome, -1, ctypes.byref(dm))
+    dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayFrequency = w, h, hz
+    dm.dmFields = 0x80000 | 0x100000 | 0x400000          # largura, altura, frequência
+    teste = ctypes.windll.user32.ChangeDisplaySettingsExW(nome, ctypes.byref(dm), None, 0x2, None)   # só testa
+    if teste != 0:
+        return teste
+    return ctypes.windll.user32.ChangeDisplaySettingsExW(nome, ctypes.byref(dm), None, 0x1, None)    # aplica e salva
+
+
+def _reverter_resolucao(automatico=True):
+    dados = dict(REVERTER)
+    REVERTER.clear()
+    if not dados:
+        return "Não tinha nenhuma mudança de resolução para desfazer."
+    t = dados.get("timer")
+    if t:
+        t.cancel()
+    w, h, hz = dados["antes"]
+    _aplicar_modo(dados["tela"], w, h, hz)
+    log(f"resolução revertida para {w}x{h} a {hz} Hz ({'automático' if automatico else 'pedido'})")
+    if automatico:
+        falar("Como você não confirmou, voltei a resolução anterior.")
+    return f"Voltei para {w}x{h} a {hz} Hz."
+
+
+def manter_resolucao():
+    dados = dict(REVERTER)
+    REVERTER.clear()
+    if not dados:
+        return "Não tinha nenhuma mudança esperando confirmação."
+    if dados.get("timer"):
+        dados["timer"].cancel()
+    return "Beleza, mantive a resolução nova."
+
+
+def mudar_resolucao(largura, altura, frequencia=0, monitor="principal", confirmado=False):
+    try:
+        tela, erro = _escolher_tela(monitor)
+    except Exception:
+        return "Isso só funciona no Windows."
+    if erro:
+        return erro
+    nome, principal, modelo, atual = tela
+    w, h = int(largura), int(altura)
+    modos = _modos(nome)
+    hz_possiveis = sorted({z for (a, b, z) in modos if (a, b) == (w, h)})
+    if not hz_possiveis:
+        return f"O monitor {modelo} não aceita {w}x{h}. {listar_resolucoes(monitor)}"
+    hz = int(frequencia) if frequencia and int(frequencia) in hz_possiveis else (
+        atual[2] if atual[2] in hz_possiveis else hz_possiveis[-1])
+    qual = "principal" if principal else modelo
+    pergunta = (f"Mudo o monitor {qual} para {w}x{h} a {hz} Hz? Se a tela ficar estranha, é só não confirmar "
+                f"que eu volto sozinho em 15 segundos.")
+    msg = _confirmar(f"res:{nome}:{w}x{h}@{hz}", pergunta, confirmado)
+    if msg:
+        return msg
+    if REVERTER:
+        _reverter_resolucao(automatico=False)
+    r = _aplicar_modo(nome, w, h, hz)
+    if r != 0:
+        return f"O Windows recusou a mudança (código {r})."
+    timer = threading.Timer(15, _reverter_resolucao)
+    timer.daemon = True
+    REVERTER.update(tela=nome, antes=atual, timer=timer)
+    timer.start()
+    log(f"resolução {atual} -> {w}x{h}@{hz} no {nome} (esperando confirmação)")
+    return (f"Mudei para {w}x{h} a {hz} Hz. Se ficou bom, diga: mantém. "
+            f"Se não disser nada em 15 segundos, eu volto para a anterior.")
+
+
+def tema_do_windows(modo="escuro"):
+    import ctypes
+    import winreg
+    claro = 0 if "escur" in _normalizar(modo) or "dark" in modo.lower() else 1
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                        r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", 0, winreg.KEY_SET_VALUE) as k:
+        winreg.SetValueEx(k, "AppsUseLightTheme", 0, winreg.REG_DWORD, claro)
+        winreg.SetValueEx(k, "SystemUsesLightTheme", 0, winreg.REG_DWORD, claro)
+    ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, "ImmersiveColorSet", 0x2, 3000, None)
+    return "Tema claro ligado." if claro else "Tema escuro ligado."
+
+
+PAGINAS_CONFIG = {
+    "bluetooth": "bluetooth", "wifi": "network-wifi", "rede": "network", "internet": "network",
+    "som": "sound", "audio": "sound", "tela": "display", "monitor": "display", "resolucao": "display",
+    "energia": "powersleep", "bateria": "batterysaver", "atualizacoes": "windowsupdate", "windows update": "windowsupdate",
+    "aplicativos": "appsfeatures", "apps": "appsfeatures", "aplicativos padrao": "defaultapps",
+    "inicializacao": "startupapps", "armazenamento": "storagesense", "mouse": "mousetouchpad", "teclado": "typing",
+    "notificacoes": "notifications", "papel de parede": "personalization-background", "personalizacao": "personalization",
+    "cores": "colors", "tema": "themes", "privacidade": "privacy", "microfone": "privacy-microphone",
+    "camera": "privacy-webcam", "data e hora": "dateandtime", "idioma": "regionlanguage",
+    "impressoras": "printers", "dispositivos": "devices", "contas": "yourinfo", "seguranca": "windowsdefender",
+    "firewall": "windowsdefender", "antivirus": "windowsdefender", "jogos": "gaming-gamebar", "foco": "quiethours",
+    "luz noturna": "nightlight", "sobre": "about", "proxy": "network-proxy", "vpn": "network-vpn",
+}
+
+
+def abrir_configuracao(pagina="inicio"):
+    p = _normalizar(pagina).strip()
+    if p in ("gerenciador de tarefas", "task manager"):
+        os.startfile("taskmgr.exe")
+        return "Abrindo o Gerenciador de Tarefas."
+    if p in ("painel de controle",):
+        os.startfile("control.exe")
+        return "Abrindo o Painel de Controle."
+    pc = _compacto(p)                     # "Wi-Fi" -> "wifi", "data e hora" -> "dataehora"
+    paginas = {_compacto(k): v for k, v in PAGINAS_CONFIG.items()}
+    alvo = paginas.get(pc) or next((v for k, v in paginas.items() if k in pc or (pc and pc in k)), "")
+    os.startfile(f"ms-settings:{alvo}")
+    return f"Abrindo as configurações de {pagina}." if alvo else "Abrindo as Configurações do Windows."
+
+
+def papel_de_parede(caminho):
+    import ctypes
+    anterior = DADOS / "papel_de_parede_anterior.txt"
+    if _normalizar(caminho).strip() in ("anterior", "antigo", "volta", "o de antes"):
+        if not anterior.exists():
+            return "Não tenho o papel de parede anterior guardado."
+        destino = anterior.read_text(encoding="utf-8").strip()
+    else:
+        try:
+            p = _existente(caminho)
+        except PermissionError as e:
+            return str(e)
+        if not p.is_file() or p.suffix.lower() not in (".jpg", ".jpeg", ".png", ".bmp"):
+            return "Preciso de uma imagem .jpg, .png ou .bmp. Use procurar_arquivo para achar."
+        destino = str(p)
+        atual = ctypes.create_unicode_buffer(520)
+        ctypes.windll.user32.SystemParametersInfoW(0x73, 520, atual, 0)     # pega o atual antes de trocar
+        if atual.value:
+            anterior.write_text(atual.value, encoding="utf-8")
+    ok = ctypes.windll.user32.SystemParametersInfoW(0x14, 0, destino, 0x1 | 0x2)
+    return "Papel de parede trocado. Se quiser o antigo, diga: volta o papel de parede." if ok else "Não consegui trocar."
+
+
+PLANOS = {"economia": "a1841308-3541-4fab-bc81-f71556f20b4a", "equilibrado": "381b4222-f694-41f0-9685-ff5bb260df2e",
+          "desempenho": "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"}
+
+
+def plano_de_energia(modo="equilibrado", confirmado=False):
+    import subprocess as sp
+    m = _normalizar(modo)
+    chave = "desempenho" if ("desemp" in m or "alto" in m or "max" in m) else ("economia" if "econ" in m else "equilibrado")
+    msg = _confirmar(f"energia:{chave}", f"Mudo o plano de energia para {chave}?", confirmado)
+    if msg:
+        return msg
+    r = sp.run(["powercfg", "/setactive", PLANOS[chave]], capture_output=True,
+               creationflags=getattr(sp, "CREATE_NO_WINDOW", 0))
+    if r.returncode != 0:
+        return f"Esse PC não tem o plano {chave} disponível. Posso abrir as configurações de energia."
+    return f"Plano de energia agora é {chave}."
+
+
+def area_de_trabalho_visivel():
+    """True se você está olhando a Área de Trabalho (nenhum programa na frente)."""
+    try:
+        ctypes, wintypes, u, k = _win()
+        fg = u.GetForegroundWindow()
+        classe = ctypes.create_unicode_buffer(64)
+        if fg:
+            u.GetClassNameW(fg, classe, 64)
+            if classe.value in ("Progman", "WorkerW"):
+                return True
+        # todas as janelas minimizadas (ex: depois de Win + D)
+        return not any(not u.IsIconic(wintypes.HWND(h)) for h, _, exe in _janelas()
+                       if exe not in ("explorer", "yasb", "rainmeter", "") and "Overlay" not in exe)
+    except Exception:
+        return False
 
 
 ATALHOS = {
@@ -611,6 +1029,9 @@ def _raizes():
 
 TURNO = 0            # conta as mensagens do usuário (para a confirmação valer só na próxima fala)
 PENDENTE = {}        # pasta esperando confirmação
+PENDENTE_PC = {}     # desligar/reiniciar esperando confirmação
+PENDENTE_CFG = {}    # mudança de configuração do PC esperando confirmação
+REVERTER = {}        # resolução nova esperando "mantém" (senão volta sozinha)
 
 
 def _pasta_proibida(p):
@@ -851,7 +1272,7 @@ def ler_arquivo(caminho, linha_inicio=None, linha_fim=None):
     else:
         cab = f"Conteúdo de {p}:\n"
     if len(texto) > LIMITE_LEITURA:
-        texto = texto[:LIMITE_LEITURA] + f"\n...[cortado; use linha_inicio/linha_fim para ver o resto]"
+        texto = texto[:LIMITE_LEITURA] + "\n...[cortado; use linha_inicio/linha_fim para ver o resto]"
     return cab + texto
 
 
@@ -1044,6 +1465,16 @@ FUNCOES = {
     "listar_janelas": listar_janelas,
     "controlar_janela": controlar_janela,
     "mover_janela_monitor": mover_janela_monitor,
+    "desligar_pc": desligar_pc,
+    "listar_monitores": listar_monitores,
+    "listar_resolucoes": listar_resolucoes,
+    "mudar_resolucao": mudar_resolucao,
+    "manter_resolucao": manter_resolucao,
+    "desfazer_resolucao": lambda: _reverter_resolucao(automatico=False),
+    "tema_do_windows": tema_do_windows,
+    "abrir_configuracao": abrir_configuracao,
+    "papel_de_parede": papel_de_parede,
+    "plano_de_energia": plano_de_energia,
     "atalho": atalho,
     "digitar_texto": digitar_texto,
     "procurar_arquivo": procurar_arquivo,
@@ -1086,6 +1517,34 @@ FERRAMENTAS = [
     _f("rodar_script", "Executa um script Python do usuário. Disponíveis: " + (", ".join(config.SCRIPTS) or "nenhum"),
        {"nome": {"type": "string"}}, ["nome"]),
     _f("listar_janelas", "Lista as janelas abertas no PC (título e programa).", {}, []),
+    _f("listar_monitores", "Lista os monitores com modelo, resolução e frequência atuais.", {}, []),
+    _f("listar_resolucoes", "Mostra as resoluções e frequências (Hz) que um monitor aceita.",
+       {"monitor": {"type": "string", "description": "'principal', 'secundario' ou o número"}}, []),
+    _f("mudar_resolucao", "Muda resolução e/ou frequência de um monitor. Pede confirmação; depois de aplicar, "
+       "volta sozinho em 15 s se o usuário não disser 'mantém'.",
+       {"largura": {"type": "integer"}, "altura": {"type": "integer"},
+        "frequencia": {"type": "integer", "description": "Hz, ex: 60, 144. 0 = manter a atual"},
+        "monitor": {"type": "string", "description": "'principal', 'secundario' ou o número"},
+        "confirmado": {"type": "boolean", "description": "true só depois que o usuário respondeu que sim"}},
+       ["largura", "altura"]),
+    _f("manter_resolucao", "Confirma a resolução nova (cancela a volta automática).", {}, []),
+    _f("desfazer_resolucao", "Volta agora para a resolução anterior.", {}, []),
+    _f("tema_do_windows", "Liga o tema escuro ou claro do Windows.",
+       {"modo": {"type": "string", "enum": ["escuro", "claro"]}}, ["modo"]),
+    _f("abrir_configuracao", "Abre uma página das Configurações do Windows (bluetooth, wifi, som, tela, energia, "
+       "atualizacoes, aplicativos, inicializacao, mouse, notificacoes, privacidade, seguranca, firewall...). "
+       "Use também para coisas que você não pode mudar sozinho.",
+       {"pagina": {"type": "string"}}, ["pagina"]),
+    _f("papel_de_parede", "Troca o papel de parede por uma imagem (ou 'anterior' para voltar o antigo).",
+       {"caminho": {"type": "string"}}, ["caminho"]),
+    _f("plano_de_energia", "Muda o plano de energia (economia, equilibrado, desempenho). Pede confirmação.",
+       {"modo": {"type": "string", "enum": ["economia", "equilibrado", "desempenho"]},
+        "confirmado": {"type": "boolean"}}, ["modo"]),
+    _f("desligar_pc", "Desliga, reinicia ou suspende o PC (sempre com confirmação e 30 s para cancelar), "
+       "ou cancela um desligamento marcado.",
+       {"acao": {"type": "string", "enum": ["desligar", "reiniciar", "suspender", "cancelar"]},
+        "confirmado": {"type": "boolean", "description": "true só depois que o usuário respondeu que sim"}},
+       ["acao"]),
     _f("mover_janela_monitor", "Manda uma janela para outro monitor (igual Win+Shift+setas). "
        "Mantém maximizada se ela estava maximizada.",
        {"janela": {"type": "string", "description": "Nome do programa ou parte do título; 'atual' = a janela em uso"},
@@ -1149,6 +1608,11 @@ GRUPOS = {
                 ["listar_janelas", "controlar_janela", "mover_janela_monitor", "digitar_texto"]),
     "arquivos": (r"arquiv|pasta|txt|\ble|\bler|leia|lend|cri|edit|document|download|area de trabalho|salv|lista|exe|instal|abre o |abre a |\.\w{2,4}\b|codigo|main|projeto",
                  ["procurar_arquivo", "listar_pasta", "abrir_arquivo", "ler_arquivo", "escrever_arquivo", "editar_arquivo"]),
+    "sistema": (r"deslig|reinici|suspend|hibern|desligamento|computador|\bpc\b|maquina|resolu|monitor|\btela|"
+                r"\bhz\b|hertz|frequen|tema|escuro|claro|configura|bluetooth|wi.?fi|energia|desempenho|economia|"
+                r"papel de parede|wallpaper|plano de fundo|\d{3,4} ?(x|por) ?\d{3,4}|mantem|mantenha|desfaz",
+                ["desligar_pc", "listar_monitores", "listar_resolucoes", "mudar_resolucao", "manter_resolucao",
+                 "desfazer_resolucao", "tema_do_windows", "abrir_configuracao", "papel_de_parede", "plano_de_energia"]),
     "pastas": (r"liber|adicion|pasta|remov|permiss|acesso|pode mexer",
                ["adicionar_pasta", "remover_pasta", "listar_pastas_liberadas", "procurar_pasta_no_pc"]),
     "scripts": (r"script|rod|execut|bloquei", ["rodar_script"]),
@@ -1159,9 +1623,17 @@ GRUPOS = {
 }
 GRUPOS_ANTERIORES = set()
 # ações que não precisam da IA falar depois: a resposta é montada aqui (economiza metade)
-SIMPLES = {"mover_janela_monitor", "abrir_no_vscode", "criar_pasta", "abrir_arquivo", "abrir_programa", "abrir_site", "pesquisar_web", "controlar_volume", "atalho",
+SIMPLES = {"manter_resolucao", "desfazer_resolucao", "tema_do_windows", "abrir_configuracao",
+           "papel_de_parede", "plano_de_energia", "desligar_pc", "mover_janela_monitor", "abrir_no_vscode", "criar_pasta", "abrir_arquivo", "abrir_programa", "abrir_site", "pesquisar_web", "controlar_volume", "atalho",
            "controlar_janela", "salvar_memoria", "esquecer_memoria", "rodar_script", "digitar_texto"}
 FALHAS = ("não ", "Não ", "Erro", "inválid", "desconhecido", "só funciona", "PERGUNTE", "AINDA NÃO", "Fora das")
+
+# recursos extras (lembretes, rotinas, tela, área de transferência, clima, notícias, ditado, status do PC)
+import orion_recursos as RECURSOS  # noqa: E402
+FUNCOES.update(RECURSOS.FUNCOES)
+FERRAMENTAS.extend(RECURSOS.FERRAMENTAS)
+GRUPOS.update(RECURSOS.GRUPOS)
+SIMPLES |= RECURSOS.SIMPLES
 
 
 def _ferramentas_para(texto):
@@ -1170,6 +1642,8 @@ def _ferramentas_para(texto):
     for g, (padrao, _) in GRUPOS.items():
         if padrao and re.search(padrao, norm):
             grupos.add(g)
+    if PENDENTE_PC or PENDENTE_CFG or REVERTER:
+        grupos.add("sistema")
     if PENDENTE:
         grupos.add("pastas")
     nomes = {n for g in grupos for n in GRUPOS[g][1]}
@@ -1188,6 +1662,19 @@ def comando_local(texto):
     """Comandos comuns resolvidos aqui mesmo, sem gastar nada da API."""
     t = _normalizar(texto)
     t = re.sub(r"\s+", " ", re.sub(r"\b(por favor|pra mim|para mim|ai)\b", "", t)).strip()
+    extra = RECURSOS.comando_local(t)
+    if extra:
+        return extra
+    # "manda o discord pro outro monitor", "passa isso pro monitor principal", "joga pra tela da esquerda"
+    m = re.fullmatch(r"(?:manda|mande|move|mova|passa|passe|joga|jogue|coloca|coloque|leva|leve|bota|transfere)"
+                     r"(?: (.+?))? (?:pro|pra|para o|para a|para|pro lado|no|na|ao) ((?:outro |segundo |primeiro |terceiro )?"
+                     r"(?:monitor|tela)(?: (?:principal|primario|secundario|da esquerda|da direita|\d|um|dois|tres))?"
+                     r"|(?:monitor|tela) \w+|(?:outro|segundo|primeiro) (?:monitor|tela))", t)
+    if m:
+        janela = (m.group(1) or "atual").strip()
+        if re.fullmatch(r"(isso|isto|essa|esta|essa janela|esta janela|a janela|janela|ela|ele|aqui)", janela):
+            janela = "atual"
+        return mover_janela_monitor(janela, m.group(2))
     m = re.fullmatch(r"(abre|abrir|abra|inicia|liga|abre ai) (o |a )?(.+)", t)
     if m:
         alvo = m.group(3).strip()
@@ -1213,6 +1700,13 @@ def comando_local(texto):
         return atalho("midia_anterior")
     if re.fullmatch(r"(minimiza|minimizar) tudo|(mostra|mostrar) a area de trabalho", t):
         return atalho("minimizar_tudo")
+    if REVERTER and re.fullmatch(r"(pode )?(mantem|mantenha|manter|ficou bom|ta bom|deixa assim|confirma|"
+                                 r"gostei|pode deixar|isso|sim)( ai| assim| mesmo)?", t):
+        return manter_resolucao()
+    if REVERTER and re.fullmatch(r"(volta|voltar|desfaz|desfazer|nao gostei|ficou ruim|nao)( a| pra| para)?( anterior| resolucao| como estava)?", t):
+        return _reverter_resolucao(automatico=False)
+    if re.search(r"\b(cancela|cancelar|cancele|para|parar|aborta|nao)\b.*\b(deslig|reinici)", t):
+        return desligar_pc("cancelar")
     if re.fullmatch(r"que horas? (sao|e)|(me )?(fala|diz) a hora", t):
         return datetime.datetime.now().strftime("São %H:%M.")
     if re.fullmatch(r"que dia (e|eh) hoje|qual a data( de hoje)?", t):
@@ -1220,6 +1714,19 @@ def comando_local(texto):
         h = datetime.date.today()
         return f"Hoje é {dias[h.weekday()]}, {h.day:02d}/{h.month:02d}."
     return None
+
+
+def _argumentos_validos(funcao, argstr):
+    """Usa só os argumentos que a função conhece (a IA às vezes inventa, ex: {"": {}})."""
+    import inspect
+    try:
+        args = json.loads(argstr or "{}")
+    except Exception:
+        args = {}
+    if not isinstance(args, dict):
+        return {}
+    aceitos = inspect.signature(funcao).parameters
+    return {k: v for k, v in args.items() if k in aceitos}
 
 
 def perguntar(texto):
@@ -1253,7 +1760,7 @@ def perguntar(texto):
         for tc in chamadas:
             nome, argstr = tc["function"]["name"], tc["function"].get("arguments") or "{}"
             try:
-                resultado = FUNCOES[nome](**json.loads(argstr))
+                resultado = FUNCOES[nome](**_argumentos_validos(FUNCOES[nome], argstr))
             except Exception as e:
                 resultado = f"Erro: {e}"
             print(f"   ⚙ {nome}({argstr}) -> {resultado}")
@@ -1363,11 +1870,14 @@ class Porteiro:
             return
         try:
             vosk.SetLogLevel(-1)
-            if not (self.pasta / "final.mdl").exists() and not any(self.pasta.glob("*/final.mdl")):
+            raiz = self._modelo_completo()
+            if raiz is None:
                 self.status = "baixando modelo de voz (31 MB)…"
                 log("detector local: baixando modelo de voz em português (só na primeira vez)")
                 self._baixar()
-            raiz = self.pasta if (self.pasta / "final.mdl").exists() else next(self.pasta.glob("*/final.mdl")).parent
+                raiz = self._modelo_completo()
+                if raiz is None:
+                    raise RuntimeError("modelo baixado está incompleto")
             self.modelo = vosk.Model(str(raiz))
             self.vosk = vosk
             self.montar_gramatica()
@@ -1376,14 +1886,30 @@ class Porteiro:
             self.status = "indisponível (erro)"
             log(f"detector local indisponível: {e!r}")
 
+    ARQUIVOS_MODELO = ("final.mdl", "Gr.fst", "HCLr.fst", "ivector/final.ie")
+
+    def _modelo_completo(self):
+        """Pasta do modelo se ele estiver inteiro; None se faltar algo (download interrompido)."""
+        for raiz in [self.pasta, *self.pasta.glob("*")] if self.pasta.exists() else []:
+            if raiz.is_dir() and all((raiz / a).is_file() and (raiz / a).stat().st_size > 0
+                                     for a in self.ARQUIVOS_MODELO):
+                return raiz
+        return None
+
     def _baixar(self):
+        """Baixa e extrai numa pasta temporária; só troca quando terminou tudo."""
+        import shutil
         import zipfile
-        tmp = DADOS / "vosk-pt.zip"
-        urllib.request.urlretrieve(URL_MODELO_VOSK, tmp)
-        self.pasta.mkdir(exist_ok=True)
-        with zipfile.ZipFile(tmp) as z:
-            z.extractall(self.pasta)
-        tmp.unlink()
+        parcial = DADOS / "vosk-pt.zip.part"
+        temporaria = DADOS / "vosk-pt.tmp"
+        shutil.rmtree(temporaria, ignore_errors=True)
+        with urllib.request.urlopen(URL_MODELO_VOSK, timeout=60) as r, open(parcial, "wb") as f:
+            shutil.copyfileobj(r, f)
+        with zipfile.ZipFile(parcial) as z:
+            z.extractall(temporaria)
+        shutil.rmtree(self.pasta, ignore_errors=True)
+        os.replace(temporaria, self.pasta)
+        parcial.unlink(missing_ok=True)
 
     def _conhece(self, palavra):
         try:
@@ -1596,13 +2122,17 @@ def _falar_windows(texto):
                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
+_TRAVA_VOZ = threading.Lock()
+
+
 def falar(texto):
-    FALANDO.set()
-    try:
-        _falar(texto)
-    finally:
-        time.sleep(0.3)
-        FALANDO.clear()
+    with _TRAVA_VOZ:                 # uma fala de cada vez (ex: "Testar voz" enquanto ele responde)
+        FALANDO.set()
+        try:
+            _falar(texto)
+        finally:
+            time.sleep(0.3)
+            FALANDO.clear()
 
 
 def _falar(texto):
@@ -1792,6 +2322,7 @@ def modo_ativacao():
     print("  Também dá para digitar aqui. 'sair' = encerrar | 'memoria'")
     print("=" * 62)
     ouvido = Ouvido()
+    RECURSOS.iniciar_relogio(lambda texto, atrasado: falar(("Lembrete atrasado: " if atrasado else "Lembrete: ") + texto))
     threading.Thread(target=ler_teclado, daemon=True).start()
     falar(f"{nome} online.")
     print(f"👂 Escutando... (diga \"Hey {nome}\")")

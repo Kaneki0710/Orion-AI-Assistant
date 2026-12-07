@@ -54,6 +54,31 @@ PALAVRA_DISPENSAR = "dispensado"   # fale isso (ou "pode minimizar") para ele se
 MOSTRAR_LEGENDA = True  # mostra o que você falou e a resposta embaixo da bolinha
 TAMANHO_BOLINHA = 1.0   # 1.0 normal, 1.3 maior, 0.8 menor
 TEMA = "gelo_dourado"   # gelo_dourado | nebulosa | neon | supernova
+VISUAL = "constelacao"  # "constelacao" (orb) ou "galaxia" (teste: galáxia sem bolinha que pulsa com a voz)
+CIDADE = ""             # para o clima (ele pergunta e salva na primeira vez)
+ATALHO_CHAMAR = "ctrl+alt+o"   # tecla para chamar o Orion sem falar (vale ao reiniciar). Vazio = desligado
+
+# Modelos que enxergam imagens (para "o que é isso na minha tela?")
+MODELOS_VISAO = [
+    ("groq", "qwen/qwen3.8-27b"),
+    ("gemini", "gemini-3.6-flash"),
+]
+
+# Rotinas: "Hey Orion, modo estudo". Cada passo abre um programa ("abrir", nome da lista PROGRAMAS)
+# ou um site ("site" + "navegador"), manda para um monitor ("principal", "secundario", "1", "2") e maximiza.
+ROTINAS = {
+    "estudo": {
+        "frase": "Modo estudo pronto. Bons estudos!",
+        "passos": [
+            {"abrir": "vs code", "monitor": "principal", "maximizar": True},
+            {"site": "https://www.udemy.com/home/my-courses/learning/", "navegador": "edge",
+             "monitor": "secundario", "maximizar": True},
+        ],
+    },
+}
+
+ORB_CENTRAL = True      # na Área de Trabalho (sem programas na frente) o orb aparece grande no centro
+TAMANHO_CENTRAL = 2.0   # quanto ele aumenta nesse caso
 
 # Quantas mensagens recentes da conversa ele mantém como contexto
 TAMANHO_HISTORICO = 6   # menos histórico = gasta menos limite
@@ -140,7 +165,8 @@ import orion_caminhos as _caminhos
 
 ARQ_PERSONALIZADAS = _caminhos.DADOS / "configuracoes.json"
 EDITAVEIS = {"SEU_NOME", "NOME_ASSISTENTE", "VOZ", "VELOCIDADE_VOZ", "MODO_CONVERSA", "CONVERSA_SEGUNDOS",
-             "PALAVRA_DISPENSAR", "MOSTRAR_LEGENDA", "TAMANHO_BOLINHA", "TEMA", "SENSIBILIDADE"}
+             "PALAVRA_DISPENSAR", "MOSTRAR_LEGENDA", "TAMANHO_BOLINHA", "TEMA", "SENSIBILIDADE",
+             "ORB_CENTRAL", "TAMANHO_CENTRAL", "CIDADE", "ATALHO_CHAMAR", "VISUAL"}
 
 
 def _carregar_personalizadas():

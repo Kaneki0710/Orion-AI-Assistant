@@ -7,6 +7,7 @@ acima da barra de tarefas. Fale "Dispensado" (ou "pode minimizar") para ele se e
 import math
 import os
 import random
+import re
 import sys
 import threading
 import time
@@ -186,13 +187,102 @@ def sessao(ouvido, comando):
         comando = proximo_comando(ouvido, config.ESPERA_COMANDO)
     while comando and not E.sair and not E.dispensar:
         J.log(f"comando: {comando}")
-        if not responder(comando) or not config.MODO_CONVERSA:
+        continuar = responder(comando)
+        if J.RECURSOS.DITADO["ativo"]:        # "escreve o que eu falar"
+            ditar(ouvido)
+            break
+        if not continuar or not config.MODO_CONVERSA:
             break
         estado("ouvindo", "", None)
         comando = proximo_comando(ouvido, config.CONVERSA_SEGUNDOS)
     E.dispensar = False
     ouvido.limpar()                      # chamadas repetidas que ficaram na fila não reabrem o orb
     estado("dormindo", "", "")
+
+
+def ditar(ouvido):
+    """Modo ditado: tudo que você fala é digitado onde o cursor estiver, até dizer 'pronto'."""
+    J.log("ditado ligado")
+    escrito = ""
+    while J.RECURSOS.DITADO["ativo"] and not E.sair and not E.dispensar:
+        estado("ouvindo", escrito[-80:], "✍  Ditando… diga “pronto” para parar")
+        wav = esperar_fala(ouvido, 40)
+        if not wav:
+            break                                  # 40 s sem falar: encerra
+        texto = transcrever_seguro(wav)
+        if not texto:
+            continue
+        if not J.RECURSOS.processar_ditado(texto):
+            break
+        escrito = (escrito + " " + texto).strip()
+    J.RECURSOS.DITADO["ativo"] = False
+    J.log("ditado encerrado")
+    estado("falando", "", "Ditado encerrado.")
+    J.falar("Ditado encerrado.")
+
+
+def avisar_lembrete(texto, atrasado):
+    """Chamado pelo relógio dos lembretes: o orb aparece e ele fala."""
+    frase = ("Lembrete atrasado: " if atrasado else "Lembrete: ") + texto
+    J.log(frase)
+    estava_dormindo = E.modo == "dormindo"
+    try:
+        import winsound
+        J.FALANDO.set()
+        for _ in range(2):
+            winsound.Beep(1320, 120)
+            time.sleep(0.08)
+    except Exception:
+        pass
+    finally:
+        J.FALANDO.clear()
+    if estava_dormindo:
+        estado("falando", "⏰  Lembrete", texto)
+    J.falar(frase)
+    if estava_dormindo and E.modo == "falando":
+        time.sleep(2)                              # deixa o lembrete na tela um pouquinho
+        estado("dormindo", "", "")
+
+
+def iniciar_atalho():
+    """Tecla de atalho global (ex: Ctrl+Alt+O) para chamar ou esconder o Orion."""
+    combo = (config.ATALHO_CHAMAR or "").lower().replace(" ", "")
+    if not combo:
+        return
+    mods, vk = 0x4000, 0                           # 0x4000 = não repetir segurando a tecla
+    for parte in combo.split("+"):
+        if parte in ("ctrl", "control"):
+            mods |= 0x2
+        elif parte == "alt":
+            mods |= 0x1
+        elif parte == "shift":
+            mods |= 0x4
+        elif parte in ("win", "windows"):
+            mods |= 0x8
+        elif parte in ("espaco", "space"):
+            vk = 0x20
+        elif re.fullmatch(r"f([1-9]|1[0-2])", parte):
+            vk = 0x70 + int(parte[1:]) - 1
+        elif len(parte) == 1 and parte.isalnum():
+            vk = ord(parte.upper())
+    if not vk:
+        J.log(f"atalho inválido: {config.ATALHO_CHAMAR}")
+        return
+
+    def rodar():
+        u = ctypes.windll.user32
+        if not u.RegisterHotKey(None, 1, mods, vk):
+            J.log(f"atalho {config.ATALHO_CHAMAR} já está em uso por outro programa")
+            return
+        J.log(f"atalho {config.ATALHO_CHAMAR} ativo")
+        msg = wintypes.MSG()
+        while u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            if msg.message == 0x0312:              # apertou o atalho
+                if E.modo == "dormindo":
+                    E.chamado = True
+                else:
+                    E.dispensar = True             # apertou de novo com o orb aberto: esconde
+    threading.Thread(target=rodar, daemon=True).start()
 
 
 FALA_VELHA = 5.0   # segundos: falas mais antigas que isso (fila acumulada) são descartadas
@@ -204,6 +294,7 @@ def loop_voz():
     ouvido = J.Ouvido()
     if APP:
         APP.ouvido = ouvido
+    J.RECURSOS.iniciar_relogio(avisar_lembrete)
     estado("falando", "", f"{config.NOME_ASSISTENTE} online.")
     J.falar(f"{config.NOME_ASSISTENTE} online.")
     estado("dormindo", "", "")
@@ -251,7 +342,7 @@ def transcrever_seguro_forcado(wav):
         return ""
 
 
-from orion_tema import TEMAS, tema, mistura, ESTRELAS, LINHAS, icone_imagem  # noqa: E402,F401
+from orion_tema import tema, mistura, ESTRELAS, LINHAS, icone_imagem  # noqa: E402
 
 CHAVE_TRANSP = "#010203"
 
@@ -289,6 +380,12 @@ class App:
         self.pulso_feito = True
         self.escala = 1.0
         self.desloc_atual = None
+        self.fator = 1.0          # 1 = normal; maior quando está no centro da Área de Trabalho
+        self.central = False
+        self.gal = None           # visual "Galáxia" (opcional)
+        self.gal_janela = None
+        self.gal_falhou = False
+        self.menu_pedido = False
 
         r = self.root = tk.Tk()
         r.title("ORION_OVERLAY")
@@ -322,7 +419,7 @@ class App:
     def construir(self):
         c = self.c
         c.delete("all")
-        s = self.s = float(config.TAMANHO_BOLINHA)
+        s = self.s = float(config.TAMANHO_BOLINHA) * self.fator
         self.R = 58 * s
         self.W = int(max(2 * self.R + 20, 330 * min(s, 1.2)))
         self.cx = self.W / 2
@@ -368,6 +465,43 @@ class App:
                                     font=("Segoe UI", max(8, int(10 * s))), state="hidden")
         self._cache = {}
         self.legenda_atual = None
+        tk_hwnd = getattr(self, "hwnd", None)
+        if self._galaxia_ligada():
+            try:
+                import orion_galaxia
+                if self.gal_janela is None:           # criada uma vez só e reaproveitada
+                    self.gal_janela = orion_galaxia.JanelaTransparente(
+                        ao_clicar=lambda: setattr(E, "dispensar", True),
+                        ao_clicar_direito=lambda: setattr(self, "menu_pedido", True))
+                if self.gal is None:
+                    self.gal = orion_galaxia.Galaxia()
+                self.gal.construir(s, T)
+                self.W, self.H, self.cx, self.cy = self.gal.W, self.gal.H, self.gal.cx, self.gal.cy
+                self._posicionar()
+                if tk_hwnd:
+                    ctypes.windll.user32.ShowWindow(tk_hwnd, 0)     # a bolinha fica escondida
+            except Exception as e:
+                self._desligar_galaxia(e)
+        else:
+            if self.gal_janela:
+                self.gal_janela.esconder()
+            if tk_hwnd and self.visivel:
+                ctypes.windll.user32.ShowWindow(tk_hwnd, 4)
+
+    def _galaxia_ligada(self):
+        return getattr(config, "VISUAL", "") == "galaxia" and not self.gal_falhou
+
+    def _desligar_galaxia(self, erro):
+        """Se a galáxia der qualquer problema, volta para o orb normal (e anota no log)."""
+        J.log(f"visual galáxia desligado por erro: {erro!r}")
+        self.gal_falhou = True
+        try:
+            if self.gal_janela:
+                self.gal_janela.esconder()
+        except Exception:
+            pass
+        self.gal = None
+        self.construir()
 
     def _cfg(self, item, **kw):
         """itemconfig só quando muda (mais leve)."""
@@ -381,25 +515,48 @@ class App:
         area = wintypes.RECT()
         ctypes.windll.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0)
         self.base_x = (area.left + area.right) // 2 - self.W // 2
-        self.base_y = area.bottom - self.H - 6
+        if self.central:     # orb no meio da tela (a legenda fica embaixo dele)
+            self.base_y = (area.top + area.bottom) // 2 - int(self.cy)
+        else:                # acima da barra de tarefas
+            self.base_y = area.bottom - self.H - 6
         self.root.geometry(f"{self.W}x{self.H}+{self.base_x}+{self.base_y}")
-        self.desloc_atual = 0
+        self.desloc_atual = (0, 0)
 
-    def _deslocar(self, dy):
-        dy = int(dy)
-        if dy != self.desloc_atual:
-            self.desloc_atual = dy
-            self.root.geometry(f"+{self.base_x}+{self.base_y + dy}")
+    def _deslocar(self, dy, dx=0):
+        d = (int(dx), int(dy))
+        if d != self.desloc_atual:
+            self.desloc_atual = d
+            self.root.geometry(f"+{self.base_x + d[0]}+{self.base_y + d[1]}")
+
+    def _escolher_modo(self):
+        """Na Área de Trabalho (sem programas na frente) -> grande no centro; senão, normal na barra."""
+        central = bool(config.ORB_CENTRAL) and J.area_de_trabalho_visivel()
+        fator = float(config.TAMANHO_CENTRAL) if central else 1.0
+        if central != self.central or fator != self.fator:
+            self.central, self.fator = central, fator
+            self.construir()
 
     def _mostrar(self, sim):
         if sim:
             self._posicionar()
-            ctypes.windll.user32.ShowWindow(self.hwnd, 4)          # mostra sem ativar
-            ctypes.windll.user32.SetWindowPos(self.hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+            if not (self._galaxia_ligada() and self.gal):       # na galáxia quem aparece é a outra janela
+                ctypes.windll.user32.ShowWindow(self.hwnd, 4)          # mostra sem ativar
+                ctypes.windll.user32.SetWindowPos(self.hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
         else:
             ctypes.windll.user32.ShowWindow(self.hwnd, 0)
+            if self.gal_janela:
+                try:
+                    self.gal_janela.esconder()
+                except Exception:
+                    pass
             self.aneis.clear()
         self.visivel = sim
+
+    def _alpha(self, valor):
+        """Só muda a transparência da janela quando o valor muda (evita 30 chamadas por segundo à toa)."""
+        if valor != getattr(self, "_alpha_atual", None):
+            self._alpha_atual = valor
+            self.root.attributes("-alpha", valor)
 
     def alternar_pausa(self):
         E.pausado = not E.pausado
@@ -450,12 +607,16 @@ class App:
         if E.abrir_config:
             E.abrir_config = False
             self.abrir_config()
+        if self.menu_pedido:                 # clique direito na galáxia
+            self.menu_pedido = False
+            self.menu.tk_popup(*self.root.winfo_pointerxy())
         t = time.time()
         modo = E.modo
         if modo == "dormindo" and t < E.previa_ate:
             modo = "falando"
         ativo = modo != "dormindo"
         if ativo and not self.visivel:
+            self._escolher_modo()
             self._mostrar(True)
             self.t_entrada, self.t_saida, self.pulso_feito = t, None, False
             self.nivel = 0.0
@@ -472,13 +633,22 @@ class App:
         # --- saída: afunda e some ---
         p_out = min(1.0, (t - self.t_saida) / SAIDA) if self.t_saida else 0.0
         if p_out >= 1.0:
-            self.root.attributes("-alpha", 0.0)
+            self._alpha(0.0)
             self._mostrar(False)
             return
         e_out = ease_in(p_out)
         sobe = 46 * self.s
-        self._deslocar((1 - e_in) * sobe + e_out * sobe * 0.7)
-        self.root.attributes("-alpha", round(min(1.0, p_in * 2.2) * (1 - e_out), 2))
+        flutua_y = flutua_x = 0.0
+        if self.central:      # flutuando no meio da tela: sobe e desce devagar e balança de leve
+            flutua_y = math.sin(t * 1.5) * 9 * self.s + math.sin(t * 0.55) * 4 * self.s
+            flutua_x = math.sin(t * 0.8 + 1.0) * 5 * self.s
+            self.rot += math.sin(t * 0.9) * 0.0015          # a constelação "balança" junto
+        desloc_y = (1 - e_in) * sobe + e_out * sobe * 0.7 + flutua_y
+        alpha = round(min(1.0, p_in * 2.2) * (1 - e_out), 2)
+        galaxia = self._galaxia_ligada() and self.gal is not None
+        if not galaxia:
+            self._deslocar(desloc_y, flutua_x)
+            self._alpha(alpha)
         respira = 1 + 0.02 * math.sin(t * 2.4)                      # pulsando devagar
         self.escala = max(0.3, (0.45 + 0.55 * e_in) * (1 - 0.3 * e_out) * respira)
 
@@ -490,7 +660,17 @@ class App:
 
         alvo = self._nivel_alvo(t, modo if ativo else "dormindo")
         self.nivel += (alvo - self.nivel) * (0.35 if alvo > self.nivel else 0.12)
-        self.desenhar(t, modo if ativo else "dormindo")
+        modo_desenho = modo if ativo else "dormindo"
+        if galaxia:
+            try:
+                l1, l2 = self._textos_legenda(modo_desenho)
+                img = self.gal.desenhar(t, modo_desenho, self.nivel, self.escala, l1, l2)
+                self.gal_janela.mostrar(img, self.base_x + int(flutua_x), self.base_y + int(desloc_y), alpha)
+            except Exception as e:
+                self._desligar_galaxia(e)
+                self._mostrar(True)
+            return
+        self.desenhar(t, modo_desenho)
 
     def desenhar(self, t, modo):
         c, s, cx, cy, T, n = self.c, self.s, self.cx, self.cy, self.T, self.nivel
@@ -579,8 +759,7 @@ class App:
         self._cfg(self.i_brilho, outline=mistura(T["borda"], T["acento"], round(0.15 + n * 0.85, 2)))
         self._legenda(modo)
 
-    def _legenda(self, modo):
-        c = self.c
+    def _textos_legenda(self, modo):
         l1, l2 = "", ""
         if config.MOSTRAR_LEGENDA:
             if E.voce and E.voce != "…":
@@ -591,6 +770,11 @@ class App:
                 l1 = "Pode falar…"
         l1 = l1 if len(l1) <= 120 else l1[:117] + "…"
         l2 = l2 if len(l2) <= 180 else l2[:177] + "…"
+        return l1, l2
+
+    def _legenda(self, modo):
+        c = self.c
+        l1, l2 = self._textos_legenda(modo)
         if (l1, l2) == self.legenda_atual:
             return
         self.legenda_atual = (l1, l2)
@@ -682,6 +866,7 @@ if __name__ == "__main__":
         threading.Thread(target=_corrigir_atalho_inicio, daemon=True).start()
     APP = App()
     APP.bandeja = iniciar_bandeja()
+    iniciar_atalho()
     threading.Thread(target=loop_voz, daemon=True).start()
     try:
         APP.root.mainloop()

@@ -4,7 +4,6 @@ Abre pelo ícone do Orion perto do relógio -> Configurações.
 Tudo salva na hora (igual às Configurações do Windows).
 """
 import ctypes
-import math
 import os
 import subprocess
 import sys
@@ -208,8 +207,11 @@ class Campo(tk.Frame):
         self.e.bind("<Return>", self._salvar)
 
     def _salvar(self, _=None):
-        self.linha.configure(bg="#2d2d2d")
-        v = self.var.get().strip()
+        try:
+            self.linha.configure(bg="#2d2d2d")
+            v = self.var.get().strip()
+        except tk.TclError:          # a aba foi trocada e a caixa já não existe
+            return
         if v != self.ultimo:
             self.ultimo = v
             self.ao_salvar(v)
@@ -436,6 +438,8 @@ class Configuracoes:
                    lambda p: Campo(p, config.SEU_NOME, lambda v: self.salvar(SEU_NOME=v), self.acento).pack())
         self.linha("robo", "Nome do assistente", f"Você chama ele dizendo \"Hey {config.NOME_ASSISTENTE}\".",
                    lambda p: Campo(p, config.NOME_ASSISTENTE, self._mudar_nome, self.acento).pack())
+        self.linha("pasta", "Sua cidade", "Para o clima (\"Hey Orion, vai chover hoje?\").",
+                   lambda p: Campo(p, config.CIDADE, lambda v: self.salvar(CIDADE=v), self.acento).pack())
         self.secao("Sistema")
         self.linha("windows", "Abrir com o Windows", "O Orion liga sozinho quando o computador inicia.",
                    lambda p: Alternador(p, iniciar_com_windows_ativo(), self._alternar_inicio, self.acento).pack())
@@ -467,6 +471,10 @@ class Configuracoes:
         self.linha("mao", "Palavra para dispensar",
                    "Fale isso para ele se esconder. Também entende \"pode minimizar\" e \"fecha o orb\".",
                    lambda p: Campo(p, config.PALAVRA_DISPENSAR, lambda v: v and self.salvar(PALAVRA_DISPENSAR=v),
+                                   self.acento, largura=18).pack())
+        self.linha("mao", "Tecla para chamar", "Chama (ou esconde) o Orion sem falar. Ex: ctrl+alt+o, ctrl+shift+espaco, "
+                   "f9. Vale depois de reiniciar o Orion. Vazio = desligado.",
+                   lambda p: Campo(p, config.ATALHO_CHAMAR, lambda v: self.salvar(ATALHO_CHAMAR=v.lower()),
                                    self.acento, largura=18).pack())
         self.secao("Microfone")
         estado_det = J.PORTEIRO.status if J.PORTEIRO else "desligado"
@@ -503,10 +511,23 @@ class Configuracoes:
             for w in (caixa, miolo, cv, nome):
                 w.bind("<Button-1>", lambda e, ch=chave: self._mudar_tema(ch))
 
+        self.secao("Visual")
+        self.linha("olho", "Galáxia (teste)",
+                   "Sem bolinha: uma galáxia que gira e pulsa com a sua voz e com a voz dele. "
+                   "Funciona também grande no centro da Área de Trabalho.",
+                   lambda p: Alternador(p, config.VISUAL == "galaxia", self._mudar_visual, self.acento).pack())
         self.secao("Orb")
         self.linha("tamanho", "Tamanho do orb", None,
                    lambda p: Deslizador(p, 0.6, 1.6, float(config.TAMANHO_BOLINHA), 0.1, lambda v: f"{v:.1f}x",
                                         self._mudar_tamanho, self.acento).pack())
+        self.secao("Na Área de Trabalho")
+        self.linha("olho", "Orb grande flutuando no centro",
+                   "Quando você chama o Orion sem nenhum programa na frente, ele aparece grande no meio da tela.",
+                   lambda p: Alternador(p, config.ORB_CENTRAL, lambda v: self.salvar(ORB_CENTRAL=v), self.acento).pack())
+        self.linha("tamanho", "Tamanho no centro", None,
+                   lambda p: Deslizador(p, 1.2, 3.0, float(config.TAMANHO_CENTRAL), 0.1, lambda v: f"{v:.1f}x",
+                                        lambda v: self.salvar(TAMANHO_CENTRAL=round(v, 1)), self.acento).pack())
+        self.secao("Legenda")
         self.linha("legenda", "Mostrar legenda", "Texto do que você falou e da resposta embaixo do orb.",
                    lambda p: Alternador(p, config.MOSTRAR_LEGENDA, lambda v: self.salvar(MOSTRAR_LEGENDA=v),
                                         self.acento).pack())
@@ -564,7 +585,8 @@ class Configuracoes:
         tk.Label(t, text=config.NOME_ASSISTENTE.upper(), bg=CARTAO, fg=TEXTO, font=UI.fonte(22, "bold"),
                  anchor="w").pack(fill="x")
         tk.Label(t, text=config.SIGNIFICADO_NOME, bg=CARTAO, fg=TEXTO2, font=UI.fonte(10), anchor="w").pack(fill="x")
-        tk.Label(t, text="Versão 2.0", bg=CARTAO, fg=TEXTO3, font=UI.fonte(9), anchor="w").pack(fill="x", pady=(6, 0))
+        tk.Label(t, text=f"Versão {J.CAMINHOS.VERSAO}", bg=CARTAO, fg=TEXTO3, font=UI.fonte(9),
+                 anchor="w").pack(fill="x", pady=(6, 0))
 
         self.secao("Ferramentas")
         self.linha("log", "Registro (log)", "Tudo o que ele ouviu, ignorou e fez. Útil para achar problemas.",
@@ -574,7 +596,7 @@ class Configuracoes:
         self.secao("Comandos de voz úteis")
         dicas = [
             ("Hey Orion, abre o Discord", "abre ou traz para frente"),
-            ("Dispensado", f"esconde o orb (a palavra muda na aba Escuta)"),
+            ("Dispensado", "esconde o orb (a palavra muda na aba Escuta)"),
             ("Hey Orion, foca no Chrome / minimiza o YouTube", "controla janelas"),
             ("Hey Orion, lembra que…", "guarda na memória"),
             ("Hey Orion, libera a pasta Imagens", "ele confirma o caminho antes"),
@@ -617,6 +639,12 @@ class Configuracoes:
         self.app.reconstruir()
         self._desenhar_mini(self.mini, 22, 22, 20)
         self.mostrar("aparencia")
+        self._previa()
+
+    def _mudar_visual(self, ligado):
+        self.salvar(VISUAL="galaxia" if ligado else "constelacao")
+        self.app.gal_falhou = False
+        self.app.reconstruir()
         self._previa()
 
     def _mudar_tamanho(self, v):
