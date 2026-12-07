@@ -7,8 +7,11 @@ import ctypes
 import os
 import subprocess
 import sys
+import io
+import threading
 import time
 import tkinter as tk
+import wave
 import webbrowser
 from pathlib import Path
 from tkinter import filedialog, font as tkfont
@@ -193,17 +196,24 @@ class Assistente:
         self.app.reconstruir()
         self.top.destroy()
         if boas_vindas:
-            if getattr(self.app, "E", None) is not None:
-                self.app.E.previa_ate = time.time() + 4
             nome = config.SEU_NOME or ""
+            frase = f"Tudo pronto{', ' + nome if nome else ''}. É só dizer: Hey Orion."
+            E = getattr(self.app, "E", None)
 
             def falar():
+                # O Orion aparece falando e só some quando a fala termina (antes era um tempo fixo de 4 s).
                 try:
                     import orion_sons
+                    if E is not None and E.modo == "dormindo":
+                        E.voce, E.resposta, E.modo = "", frase, "falando"
                     orion_sons.tocar("abrir", esperar=True)
-                    J.falar(f"Tudo pronto{', ' + nome if nome else ''}. É só dizer: Hey Orion.")
-                except Exception:
-                    pass
+                    J.falar(frase)
+                    orion_sons.tocar("fechar")
+                except Exception as e:
+                    J.log(f"boas-vindas: {e!r}")
+                finally:
+                    if E is not None and E.modo == "falando" and E.resposta == frase:
+                        E.modo = "dormindo"
             self.threading.Thread(target=falar, daemon=True).start()
 
     def _arte_lateral(self):
@@ -610,7 +620,9 @@ ICONES = {"geral": "", "voz": "", "escuta": "", "aparencia": "",
           "pastas": "", "chaves": "", "sobre": "", "pessoa": "",
           "robo": "", "windows": "", "pausa": "", "velocidade": "",
           "conversa": "", "mao": "", "mic": "", "tamanho": "",
-          "legenda": "", "olho": "", "log": "", "pasta": ""}
+          "legenda": "", "olho": "", "log": "", "pasta": "",
+          "integracoes": "\ue71b", "sino": "\uea8f", "email": "\ue715", "camera": "\ue714",
+          "rosto": "\ue77b", "zap": "\ue8bd"}
 
 
 # ============================================================
@@ -655,7 +667,8 @@ class Configuracoes:
         selo.create_text(wv / 2, 9, text=texto_v, fill=self.acento, font=UI.fonte(8, "bold"))
 
         self.paginas = [("geral", "Geral"), ("voz", "Voz"), ("escuta", "Escuta"), ("aparencia", "Aparência"),
-                        ("pastas", "Pastas liberadas"), ("chaves", "Chaves de API"), ("sobre", "Sobre")]
+                        ("pastas", "Pastas liberadas"), ("integracoes", "Integrações"), ("chaves", "Chaves de API"),
+                        ("sobre", "Sobre")]
         self.subtitulos = {
             "geral": "Quem é você, como chamar o Orion e como ele inicia.",
             "voz": "Como ele fala: voz, velocidade e efeitos sonoros.",
@@ -663,6 +676,7 @@ class Configuracoes:
             "aparencia": "Visual, tema e tamanho do Orion na tela.",
             "pastas": "Pastas onde ele pode procurar, abrir e editar arquivos.",
             "chaves": "As chaves grátis que deixam o Orion pensar e ouvir.",
+            "integracoes": "Personalidade, avisos, sua voz, e-mail, OBS e WhatsApp.",
             "sobre": "Versão, código aberto e comandos úteis.",
         }
         self.itens_nav = {}
@@ -990,6 +1004,169 @@ class Configuracoes:
         rodape = tk.Frame(self.conteudo, bg=FUNDO)
         rodape.pack(fill="x", padx=10, pady=14)
         Botao(rodape, "Liberar outra pasta…", self._adicionar_pasta, acento=self.acento).pack(side="left")
+
+    def pagina_integracoes(self):
+        import orion_extras as X
+        self.secao("Personalidade")
+        self.linha("robo", "Jeito de falar", "Como o Orion conversa com você. Também dá para pedir: \"fica no modo Jarvis\".",
+                   lambda p: Lista(p, [(k, n) for k, (n, _) in X.PERSONALIDADES.items()],
+                                   getattr(config, "PERSONALIDADE", "padrao"),
+                                   lambda v: self.salvar(PERSONALIDADE=v)).pack())
+        self.secao("Avisos")
+        self.linha("sino", "Avisar sozinho", "Chuva chegando (precisa da cidade), disco quase cheio, memória alta e "
+                   "versão nova do Orion. Fica quieto das 23h às 7h.",
+                   lambda p: Alternador(p, getattr(config, "AVISOS", True), lambda v: self.salvar(AVISOS=v),
+                                        self.acento).pack())
+        self.linha("sino", "Ler notificações em voz alta", "Quando chegar notificação no Windows (WhatsApp, Discord...), "
+                   "ele fala. Dá para pedir \"lê minhas notificações\" mesmo desligado.",
+                   lambda p: Alternador(p, getattr(config, "LER_NOTIFICACOES", False),
+                                        lambda v: self.salvar(LER_NOTIFICACOES=v), self.acento).pack())
+        self.secao("Sua voz")
+        tem = X.voz_cadastrada()
+        self.linha("rosto", "Cadastrar minha voz" + (" — cadastrada ✓" if tem else ""),
+                   "Você lê 3 frases e ele aprende a sua voz (fica só no seu PC, offline).",
+                   lambda p: Botao(p, "Cadastrar de novo" if tem else "Cadastrar", self._cadastrar_voz,
+                                   acento=None if tem else self.acento).pack())
+        self.linha("rosto", "Só obedecer a minha voz", "Ignora a TV e outras pessoas. Se ele te ignorar às vezes, "
+                   "diminua o rigor ou cadastre de novo.",
+                   lambda p: Alternador(p, getattr(config, "SO_MINHA_VOZ", False), self._so_minha_voz,
+                                        self.acento).pack())
+        self.linha("velocidade", "Rigor", "1 = aceita vozes parecidas · 10 = bem rigoroso.",
+                   lambda p: Deslizador(p, 1, 10, int(getattr(config, "RIGOR_VOZ", 5)), 1, lambda v: f"{int(v)}",
+                                        lambda v: self.salvar(RIGOR_VOZ=int(v)), self.acento).pack())
+        integ = X.integracoes()
+        em = integ.get("email") or {}
+        self.secao("E-mail (só leitura)")
+        self.linha("email", "Endereço", "Gmail, Yahoo, iCloud, UOL, BOL... Ele só lê: nunca apaga, marca ou manda.",
+                   lambda p: Campo(p, em.get("endereco", ""), lambda v: self._integ("email", endereco=v.strip()),
+                                   self.acento, largura=26).pack())
+        self.linha("chaves", "Senha de app", "Não é a sua senha normal. No Gmail, crie em myaccount.google.com/apppasswords "
+                   "(precisa da verificação em 2 etapas).",
+                   lambda p: Campo(p, em.get("senha", ""), lambda v: self._integ("email", senha=v.replace(" ", "")),
+                                   self.acento, largura=26, oculto=True).pack())
+        self.linha("email", "Testar o e-mail", None,
+                   lambda p: Botao(p, "Testar", lambda: self._testar("E-mail", lambda: X.ler_emails(1))).pack())
+        ob = integ.get("obs") or {}
+        self.secao("OBS Studio")
+        self.linha("camera", "Senha do WebSocket", "No OBS: Ferramentas > Configurações do servidor WebSocket > Ativar "
+                   "servidor. Copie a senha de lá e cole aqui.",
+                   lambda p: Campo(p, ob.get("senha", ""), lambda v: self._integ("obs", senha=v.strip()),
+                                   self.acento, largura=22, oculto=True).pack())
+        self.linha("camera", "Porta", "Padrão: 4455.",
+                   lambda p: Campo(p, str(ob.get("porta", 4455)),
+                                   lambda v: v.isdigit() and self._integ("obs", porta=int(v)), self.acento,
+                                   largura=8).pack())
+        self.linha("camera", "Testar o OBS", "Diga: \"começa a gravar\", \"salva o replay\", \"muda pra cena Jogo\".",
+                   lambda p: Botao(p, "Testar", lambda: self._testar("OBS", lambda: X.obs("status"))).pack())
+        self.secao("WhatsApp")
+        contatos = X._ler("contatos.json", {})
+        nomes = ", ".join(c["nome"] for c in contatos.values()) or "nenhum ainda"
+        self.linha("zap", "Contatos salvos", f"{nomes}. Para salvar, diga: \"salva o número do João: 11 91234-5678\".",
+                   lambda p: None)
+
+    def _integ(self, nome, **valores):
+        import orion_extras as X
+        X.salvar_integracao(nome, **valores)
+        self.salvo()
+
+    def _testar(self, nome, fn):
+        self.salvo("Testando…")
+
+        def rodar():
+            try:
+                r = fn()
+            except Exception as e:
+                r = f"Erro: {e}"
+            self.top.after(0, lambda: confirmar(self.top, f"Teste: {nome}", r[:600], so_ok=True, acento=self.acento))
+        threading.Thread(target=rodar, daemon=True).start()
+
+    def _so_minha_voz(self, v):
+        import orion_extras as X
+        if v and not X.voz_cadastrada():
+            confirmar(self.top, "Cadastre sua voz primeiro",
+                      "Clique em Cadastrar e leia as 3 frases. Depois ligue esta opção.", so_ok=True, acento=self.acento)
+            self.mostrar("integracoes")
+            return
+        self.salvar(SO_MINHA_VOZ=v)
+
+    def _cadastrar_voz(self):
+        import orion_extras as X
+        if not (J.PORTEIRO and J.PORTEIRO.modelo is not None):
+            confirmar(self.top, "Ainda não dá", "O detector de voz offline ainda está carregando "
+                      f"({J.PORTEIRO.status if J.PORTEIRO else 'desligado'}). Tente daqui a pouco.",
+                      so_ok=True, acento=self.acento)
+            return
+        frases = ["Ei Orion, como está o clima hoje?", "Abre o VS Code e toca uma música.",
+                  "Quero ouvir as notícias de tecnologia."]
+        d = tk.Toplevel(self.top)
+        d.title("Orion")
+        d.configure(bg=CARTAO)
+        d.resizable(False, False)
+        d.transient(self.top)
+        d.grab_set()
+        tk.Label(d, text="Cadastrar sua voz", bg=CARTAO, fg=TEXTO, font=UI.fonte(14, "bold"), anchor="w").pack(
+            fill="x", padx=24, pady=(22, 8))
+        info = tk.Label(d, text="Preparando…", bg=CARTAO, fg=TEXTO2, font=UI.fonte(10), justify="left", anchor="w",
+                        wraplength=420)
+        info.pack(fill="x", padx=24)
+        frase = tk.Label(d, text="", bg=CARTAO, fg=self.acento, font=UI.fonte(13, "bold"), wraplength=420,
+                         justify="left", anchor="w")
+        frase.pack(fill="x", padx=24, pady=(12, 22))
+        d.geometry(f"460x220+{self.top.winfo_rootx() + 120}+{self.top.winfo_rooty() + 140}")
+
+        def mostrar(txt_info, txt_frase=""):
+            def aplicar():
+                if d.winfo_exists():
+                    info.configure(text=txt_info)
+                    frase.configure(text=txt_frase)
+            try:
+                d.after(0, aplicar)
+            except (tk.TclError, RuntimeError):
+                pass
+
+        def gravar():
+            import sounddevice as sd
+            pausado_antes = self.E.pausado
+            self.E.pausado = True                         # o Orion não reage enquanto você lê as frases
+            amostras = []
+            try:
+                mostrar("Preparando o reconhecimento de voz (na primeira vez baixa 13 MB)…")
+                X._modelo_spk()
+                for i, f in enumerate(frases):
+                    for n in (3, 2, 1):
+                        mostrar(f"Frase {i + 1} de 3: leia em voz alta quando aparecer “Fale agora”. {n}…", f)
+                        time.sleep(0.7)
+                    mostrar(f"Frase {i + 1} de 3  ·  🎙  Fale agora", f)
+                    # grava cru (sem NumPy), do mesmo jeito que o ouvido do Orion
+                    blocos = []
+                    with sd.RawInputStream(samplerate=16000, channels=1, dtype="int16", blocksize=1600) as fluxo:
+                        for _ in range(45):                       # 45 x 0,1 s = 4,5 s
+                            dados, _ = fluxo.read(1600)
+                            blocos.append(bytes(dados))
+                    buf = io.BytesIO()
+                    with wave.open(buf, "wb") as w:
+                        w.setnchannels(1)
+                        w.setsampwidth(2)
+                        w.setframerate(16000)
+                        w.writeframes(b"".join(blocos))
+                    amostras.append(buf.getvalue())
+                mostrar("Analisando…")
+                ok, msg = X.cadastrar_voz(amostras)
+            except Exception as e:
+                ok, msg = False, f"Não deu certo: {e}"
+            finally:
+                self.E.pausado = pausado_antes
+            mostrar(("✓  " if ok else "") + msg + ("  Agora dá para ligar \"Só obedecer a minha voz\"." if ok else ""))
+
+            def fechar():
+                if d.winfo_exists():
+                    d.destroy()
+                self.mostrar("integracoes")
+            try:
+                d.after(3500 if ok else 6000, fechar)
+            except (tk.TclError, RuntimeError):
+                pass
+        threading.Thread(target=gravar, daemon=True).start()
 
     def pagina_chaves(self):
         self.secao("Inteligência (o cérebro do Orion)")

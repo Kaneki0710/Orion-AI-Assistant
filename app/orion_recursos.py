@@ -264,7 +264,6 @@ def _print_da_tela():
 
 
 def ver_tela(pergunta="O que tem na minha tela?"):
-    J = _J()
     try:
         imagem = _print_da_tela()
     except Exception as e:
@@ -272,6 +271,12 @@ def ver_tela(pergunta="O que tem na minha tela?"):
     pedido = ("Esta é a tela do PC Windows do usuário. Responda em português do Brasil, em no máximo 3 frases curtas "
               "(a resposta será falada em voz alta, sem markdown). Se for um erro, diga a causa provável e como resolver. "
               f"Pergunta: {pergunta}")
+    return analisar_imagem(imagem, pedido, "tela")
+
+
+def analisar_imagem(imagem, pedido, nome="imagem"):
+    """Manda uma imagem (data URL) para o modelo com visão. Usado pela tela e pela webcam."""
+    J = _J()
     msgs = [{"role": "user", "content": [{"type": "text", "text": pedido},
                                          {"type": "image_url", "image_url": {"url": imagem}}]}]
     espera_minima = None
@@ -286,12 +291,12 @@ def ver_tela(pergunta="O que tem na minha tela?"):
                     "application/json", base, chave)
                 texto = J._limpar_resposta(r["choices"][0]["message"].get("content") or "", modelo)
                 if texto:
-                    J.log(f"ver_tela com {modelo}")
+                    J.log(f"{nome} com {modelo}")
                     return texto
                 break
             except Exception as e:
                 msg = str(e)
-                J.log(f"ver_tela: {modelo} falhou: {msg[:500]}")
+                J.log(f"{nome}: {modelo} falhou: {msg[:500]}")
                 if "rate limit" in msg.lower() or "429" in msg:
                     espera = J._espera_do_erro(msg)
                     espera_minima = espera if espera_minima is None else min(espera, espera_minima)
@@ -301,8 +306,8 @@ def ver_tela(pergunta="O que tem na minha tela?"):
                 break
     if espera_minima is not None:
         quando = "um minutinho" if espera_minima <= 90 else f"uns {round(espera_minima / 60)} minutos"
-        return f"O modelo que enxerga a tela atingiu o limite grátis. Tenta de novo daqui a {quando}."
-    return "Não consegui analisar a tela agora (os modelos com visão estão indisponíveis)."
+        return f"O modelo que enxerga imagens atingiu o limite grátis. Tenta de novo daqui a {quando}."
+    return "Não consegui analisar a imagem agora (os modelos com visão estão indisponíveis)."
 
 
 # ============================================================

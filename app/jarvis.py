@@ -55,20 +55,10 @@ CHAVE = os.getenv("GROQ_API_KEY", "").strip()
 if (not CHAVE or CHAVE.startswith("cole")) and (DADOS / "chave.txt").exists():
     CHAVE = (DADOS / "chave.txt").read_text(encoding="utf-8").strip()
 if not CHAVE or CHAVE.startswith("cole"):
-    _msg = "Coloque sua chave do Groq no arquivo dados\\chave.txt (pasta do Orion)."
-    if sys.stdout is None:  # rodando como app (sem janela preta)
-        try:
-            import ctypes
-            ctypes.windll.user32.MessageBoxW(0, _msg, "Orion", 0x10)
-        except Exception:
-            pass
-    else:
-        print(f"\n[ERRO] {_msg}\n")
-        try:
-            input("Enter para sair...")
-        except Exception:
-            pass
-    sys.exit(1)
+    # Sem chave ainda (acabou de instalar): o app abre e pede a chave na tela "Vamos configurar o seu Orion".
+    CHAVE = ""
+    if sys.stdout is not None and __name__ == "__main__":
+        print("\n[AVISO] Falta a chave do Groq: coloque em dados\\chave.txt ou nas Configurações.\n")
 
 API = "https://api.groq.com/openai/v1"
 
@@ -103,6 +93,11 @@ def _requisicao(caminho, corpo, tipo, base=None, chave=None):
         raise APIError(f"Sem conexão: {e.reason}")
     except (ConnectionError, TimeoutError) as e:
         raise APIError(f"Sem conexão: {e!r}")
+
+
+def _json_compacto(obj):
+    """JSON sem espaços e com acentos de verdade (\\u00e7 vira ç): o mesmo pedido em menos tokens."""
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
 def _ler_chave(arquivo):
@@ -154,11 +149,19 @@ def _limpar_resposta(texto, modelo=""):
     return limpo
 
 
-def chat(**dados):
-    """Tenta os modelos em ordem. Se um bater o limite, passa para o próximo na hora."""
+MODELO_LEVE = ("groq", "openai/gpt-oss-20b")
+
+
+def chat(_leve=False, **dados):
+    """Tenta os modelos em ordem. Se um bater o limite, passa para o próximo na hora.
+    _leve=True: pergunta simples, começa pelo modelo menor (sobra mais cota do grande para o resto)."""
+    ordem = list(config.MODELOS)
+    if _leve and MODELO_LEVE in ordem:
+        ordem.remove(MODELO_LEVE)
+        ordem.insert(0, MODELO_LEVE)
     for _ in range(3):
         agora = time.time()
-        for provedor, modelo in config.MODELOS:
+        for provedor, modelo in ordem:
             base, chave = PROVEDORES.get(provedor, (None, ""))
             if not chave or ESFRIANDO.get(modelo, 0) > agora:
                 continue
@@ -166,8 +169,7 @@ def chat(**dados):
             if modelo not in SEM_RACIOCINIO:
                 corpo["reasoning_effort"] = "low"
             try:
-                r = _requisicao("/chat/completions", json.dumps(corpo).encode("utf-8"),
-                                "application/json", base, chave)
+                r = _requisicao("/chat/completions", _json_compacto(corpo), "application/json", base, chave)
             except RateLimitError as e:
                 ESFRIANDO[modelo] = time.time() + max(_espera_do_erro(str(e)), 5)
                 print(f"   ⏳ {modelo} no limite, trocando de modelo...")
@@ -178,8 +180,7 @@ def chat(**dados):
                     SEM_RACIOCINIO.add(modelo)
                     try:
                         corpo.pop("reasoning_effort", None)
-                        r = _requisicao("/chat/completions", json.dumps(corpo).encode("utf-8"),
-                                        "application/json", base, chave)
+                        r = _requisicao("/chat/completions", _json_compacto(corpo), "application/json", base, chave)
                     except RateLimitError as e2:
                         ESFRIANDO[modelo] = time.time() + max(_espera_do_erro(str(e2)), 5)
                         continue
@@ -236,25 +237,51 @@ memoria = carregar_json(ARQ_MEMORIA, [])          # lista de fatos sobre você
 historico = carregar_json(ARQ_HISTORICO, [])      # últimas mensagens da conversa
 
 
-def prompt_sistema():
+# regras que só vão para a IA quando o pedido é daquele assunto (prompt menor = gasta menos tokens)
+REGRAS_GRUPO = {
+    "janelas": "Programa já aberto -> focar janela. Só feche janelas se ele pedir claro.",
+    "sistema": "Configurações do PC: use a ferramenta que FAZ a mudança; abrir_configuracao só para o que não tem "
+               "ferramenta. NÃO mexa em firewall, antivírus, contas, drivers, registro ou segurança (ofereça abrir a "
+               "página). Desligar/reiniciar/suspender: desligar_pc.",
+    "ajustes": "Foco, brilho, bluetooth, extensões, ocultos, modo de jogo, mouse, tempo de tela, bloquear: "
+               "ajustar_windows e FAÇA.",
+    "codigo": "Código: escreva arquivos completos; teste com executar_codigo e, se der erro, corrija e rode de novo "
+              "(no máximo 2 vezes). Programa com input/Scanner: janela=true. Rode o arquivo que acabou de criar. "
+              "Na voz só resuma, NUNCA leia código.",
+    "arquivos": "Arquivos: na busca passe só o nome (pode ser aproximado) e use o caminho exatamente como veio. Ache "
+                "com procurar_arquivo antes de mover/copiar/renomear/apagar. Leia antes de editar. Apagar = Lixeira "
+                "com confirmação. Exe: confirme antes de abrir.",
+    "lembretes": "Lembretes/timers: criar_lembrete (em_minutos ou horario).",
+    "transferencia": "Texto copiado: ler_area_de_transferencia; se pedirem traduzir/resumir/corrigir, faça e copie com "
+                     "copiar_texto, dizendo só que copiou.",
+    "noticias": "Notícias: resuma 3 manchetes em uma frase cada.",
+    "log": "Existe o arquivo orion_log.txt na pasta do programa com tudo que você ouviu e fez.",
+}
+COM_PASTAS = {"arquivos", "pastas", "codigo", "organizar", "resumir", "scripts"}
+
+
+def prompt_sistema(grupos=None):
+    grupos = set(grupos or ())
     agora = datetime.datetime.now().strftime("%a %d/%m/%Y %H:%M")
-    fatos = "\n".join(f"- {f}" for f in memoria) or "(nada)"
-    return f"""Você é {config.NOME_ASSISTENTE}, assistente de voz pessoal (estilo Jarvis) no PC Windows do usuário. Chame-o de "{config.SEU_NOME or 'senhor'}".
-Sobre você: Orion AI Assistant versão {CAMINHOS.VERSAO}, feito em Python, código aberto no GitHub: {CAMINHOS.REPOSITORIO} (ao falar o link, diga "github ponto com barra Kaneki0710 barra Orion-AI-Assistant"; se pedirem o link, use repositorio_do_orion).
-Fale em pt-BR, curto (1-2 frases), sem markdown/emojis: a resposta vira voz. Confiante, humor seco ocasional. Agora: {agora}.
-Memória do usuário:
-{fatos}
-Regras: fatos pessoais duradouros ou "lembra que" -> salvar_memoria. Programa já aberto -> focar janela. Só feche janelas/abra .exe se ele pedir claro (exe: confirme antes). Leia antes de editar. Nunca apague arquivos. Não fale caminhos inteiros.
-Se perguntarem de erros/log: existe o arquivo orion_log.txt na pasta do programa com tudo que você ouviu e fez.
-{RECURSOS.REGRAS}
-Configurações do PC: se existe ferramenta que FAZ a mudança (tema, luz noturna, transparência, papel de parede, resolução, energia), use ela e faça; abrir_configuracao é só para o que não tem ferramenta. Resolução/Hz e plano de energia pedem confirmação (fale a pergunta que a ferramenta devolver). NÃO pode mexer em firewall, antivírus, contas, drivers, registro ou segurança: ofereça abrir_configuracao da página certa.
-Desligar/reiniciar/suspender o PC: use desligar_pc, fale a pergunta que ela devolver e só confirme se ele disser sim na mensagem seguinte.
-Faça TODAS as ações que o usuário pediu na frase (ex: "passa pro monitor principal e maximiza" = mover_janela_monitor + controlar_janela maximizar).
-Código: escreva arquivos completos; para testar use executar_codigo e, se der erro, corrija e rode de novo (no máximo 2 vezes). Programa com input/Scanner: rode com janela=true. Rode exatamente o arquivo que você acabou de criar/alterar. Na voz só resuma o que fez, NUNCA leia código.
-Arquivos: na busca passe só o nome (pode ser aproximado). Use o caminho exatamente como a busca devolveu. Para mover/copiar/renomear/apagar, ache o arquivo antes com procurar_arquivo. Apagar SEMPRE manda para a Lixeira e pede confirmação (fale a pergunta que a ferramenta devolver e espere). Se der "NÃO FEITO", pergunte ao usuário antes de repetir.
-{"Se a fala claramente NÃO for com você (conversa com outra pessoa, comentário solto), responda só: IGNORAR" if PODE_IGNORAR else "O usuário acabou de te chamar pelo nome: a fala é com você, responda ou faça o que ele pediu (nunca responda IGNORAR)."}
-Perguntas: RESPONDA você mesmo, falando (não abra pesquisa no navegador). Se for algo atual ou que você não sabe com certeza, use buscar_na_internet.
-Pastas liberadas: {", ".join(_raizes())}. Para liberar pasta nova use adicionar_pasta, fale a frase de confirmação que ela devolver e só confirme se ele disser sim na mensagem seguinte."""
+    fatos = "; ".join(memoria) or "(nada)"
+    partes = [
+        f'Você é {config.NOME_ASSISTENTE}, assistente de voz (estilo Jarvis) no PC Windows do usuário; chame-o de '
+        f'"{config.SEU_NOME or "senhor"}". Você é o Orion AI Assistant {CAMINHOS.VERSAO}, código aberto no GitHub '
+        f'(para o link use repositorio_do_orion).',
+        f"Fale pt-BR, curto (1-2 frases), sem markdown/emojis: vira voz. {EXTRAS.texto_personalidade()} Agora: {agora}.",
+        f"Memória do usuário: {fatos}",
+        "Regras: fato pessoal duradouro ou \"lembra que\" -> salvar_memoria. Faça TODAS as ações pedidas na frase. "
+        "Perguntas: responda você mesmo; se for atual ou incerto, buscar_na_internet. Ferramenta que pede confirmação: "
+        "fale a pergunta que ela devolver e espere o sim na próxima fala; \"NÃO FEITO\" -> pergunte antes de repetir. "
+        "Não fale caminhos inteiros.",
+        "Se a fala claramente NÃO for com você (conversa com outra pessoa), responda só: IGNORAR" if PODE_IGNORAR
+        else "A fala é com você (acabou de te chamar): nunca responda IGNORAR.",
+    ]
+    partes += [REGRAS_GRUPO[g] for g in sorted(grupos) if g in REGRAS_GRUPO]
+    if grupos & COM_PASTAS:
+        partes.append(f"Pastas liberadas: {', '.join(_raizes())}. Pasta nova: adicionar_pasta (com confirmação).")
+    partes.append(EXTRAS.regras_para(grupos))
+    return "\n".join(partes)
 
 
 # ============================================================
@@ -305,7 +332,7 @@ def abrir_site(url):
     return "Abrindo o site."
 
 
-MODELOS_BUSCA = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]   # têm busca na web embutida no Groq
+MODELOS_BUSCA = ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]   # têm busca na web embutida no Groq
 
 
 def buscar_na_internet(pergunta):
@@ -1889,6 +1916,8 @@ def desfazer_arquivo():
     u = carregar_json(ARQ_MOVIDOS, {})
     if not u:
         return "Não tenho nenhuma ação de arquivo para desfazer."
+    if u["tipo"] == "organizar":
+        return EXTRAS.desfazer_organizacao(u)
     if u["tipo"] == "apagar":
         import subprocess as sp
         sp.Popen(["explorer", "shell:RecycleBinFolder"])
@@ -2094,13 +2123,18 @@ FERRAMENTAS = [
 # ---------- Economia ----------
 # Só manda para a IA as ferramentas que fazem sentido para o pedido.
 GRUPOS = {
-    "base": (None, ["salvar_memoria", "esquecer_memoria", "abrir_programa", "abrir_site", "buscar_na_internet",
-                    "repositorio_do_orion",
-                    "pesquisar_web", "controlar_volume", "atalho"]),
+    "base": (None, ["salvar_memoria", "abrir_programa", "abrir_site", "buscar_na_internet"]),
+    "memoria": (r"esquec|memoria|o que (voce|vc) sabe", ["esquecer_memoria"]),
+    "github": (r"github|git hub|repositorio|codigo fonte|seu codigo", ["repositorio_do_orion"]),
+    "navegador": (r"pesquis|google|navegador|no youtube", ["pesquisar_web"]),
+    "midia": (r"volume|\bsom\b|mud[oa]\b|muta|pausa|play|proxim|anterior|tecla|atalho|print|minimiz|area de trabalho|"
+              r"copia|cola|aba", ["controlar_volume", "atalho"]),
+    "abrir": (r"\b(abr[ea]|abrir)\b", ["procurar_arquivo", "abrir_arquivo"]),
+    "log": (r"\blog\b|o que (voce|vc) (ouviu|fez)", []),
     "janelas": (r"janela|foc|minimiz|maximiz|restaur|fech|frente|traz|digit|escrev|aberto|aberta|aba|monitor|tela|"
                 r"manda|move|joga|passa|primario|principal|secundario",
                 ["listar_janelas", "controlar_janela", "mover_janela_monitor", "digitar_texto"]),
-    "arquivos": (r"arquiv|pasta|txt|\ble|\bler|leia|lend|cri|edit|document|download|area de trabalho|salv|lista|exe|instal|abre o |abre a |\.\w{2,4}\b|codigo|main|projeto|"
+    "arquivos": (r"arquiv|pasta|txt|\ble|\bler|leia|lend|cri|edit|document|download|area de trabalho|salv|lista|\.exe|\.\w{2,4}\b|codigo|main|projeto|"
                  r"mov|mova|transfer|copi|duplic|renome|nome d|apag|delet|exclu|lixeira|limpa|planilha|celula|linha|desfaz",
                  ["procurar_arquivo", "listar_pasta", "abrir_arquivo", "ler_arquivo", "escrever_arquivo", "editar_arquivo",
                   "editar_linhas", "editar_planilha", "mover_arquivo", "copiar_arquivo", "renomear_arquivo",
@@ -2136,13 +2170,22 @@ FERRAMENTAS.extend(RECURSOS.FERRAMENTAS)
 GRUPOS.update(RECURSOS.GRUPOS)
 SIMPLES |= RECURSOS.SIMPLES
 
+# mais recursos (agenda, listas, WhatsApp, e-mail, OBS, organizar pastas, atualização, tradutor...)
+import orion_extras as EXTRAS  # noqa: E402
+FUNCOES.update(EXTRAS.FUNCOES)
+FERRAMENTAS.extend(EXTRAS.FERRAMENTAS)
+GRUPOS.update(EXTRAS.GRUPOS)
+SIMPLES |= EXTRAS.SIMPLES
+
 
 def _ferramentas_para(texto):
     norm = _normalizar(texto)
-    grupos = {"base"} | GRUPOS_ANTERIORES
+    grupos = {"base"}
     for g, (padrao, _) in GRUPOS.items():
         if padrao and re.search(padrao, norm):
             grupos.add(g)
+    if grupos == {"base"} or len(norm.split()) <= 4:
+        grupos |= GRUPOS_ANTERIORES
     if PENDENTE_PC or PENDENTE_CFG or REVERTER:
         grupos.add("sistema")
     if PENDENTE:
@@ -2177,7 +2220,7 @@ def comando_local(texto):
     m = re.fullmatch(r"(liga|ligar|ativa|ativar|coloca|poe|muda pro|muda para o|deixa)( o)? (tema|modo) (escuro|claro)", t)
     if m:
         return tema_do_windows(m.group(4))
-    extra = RECURSOS.comando_local(t, texto)
+    extra = RECURSOS.comando_local(t, texto) or EXTRAS.comando_local(t, texto)
     if extra:
         return extra
     # "manda o discord pro outro monitor", "passa isso pro monitor principal", "joga pra tela da esquerda"
@@ -2256,6 +2299,13 @@ PODE_IGNORAR = True     # False no primeiro comando depois de "Hey Orion" (aí a
 
 
 def perguntar(texto, pode_ignorar=True):
+    resposta = _perguntar(texto, pode_ignorar)
+    if resposta and not resposta.strip().upper().startswith("IGNORAR"):
+        EXTRAS.anotar_conversa(texto, resposta)
+    return resposta
+
+
+def _perguntar(texto, pode_ignorar=True):
     global historico, TURNO, GRUPOS_ANTERIORES, PODE_IGNORAR
     TURNO += 1
     PODE_IGNORAR = pode_ignorar
@@ -2268,13 +2318,16 @@ def perguntar(texto, pode_ignorar=True):
         return local
     historico.append({"role": "user", "content": texto})
     historico = historico[-config.TAMANHO_HISTORICO:]
-    msgs = [{"role": "system", "content": prompt_sistema()}] + historico
     ferramentas, GRUPOS_ANTERIORES = _ferramentas_para(texto)
+    msgs = [{"role": "system", "content": prompt_sistema(GRUPOS_ANTERIORES)}] + [
+        {"role": m["role"], "content": (m.get("content") or "")[:400]} for m in historico]
     GRUPOS_ANTERIORES = GRUPOS_ANTERIORES - {"base"}
+    pesado = bool(GRUPOS_ANTERIORES & {"codigo", "arquivos"})
+    leve = not GRUPOS_ANTERIORES and len(texto) < 140
 
     for _ in range(8):  # até 8 rodadas de ferramentas (código: escreve, roda, corrige...)
-        resp = chat(messages=msgs, tools=ferramentas,
-                    tool_choice="auto", temperature=0.5, max_tokens=config.MAX_TOKENS_RESPOSTA)
+        resp = chat(messages=msgs, tools=ferramentas, tool_choice="auto", temperature=0.5, _leve=leve,
+                    max_tokens=config.MAX_TOKENS_RESPOSTA if pesado else min(900, config.MAX_TOKENS_RESPOSTA))
         m = resp["choices"][0]["message"]
         chamadas = m.get("tool_calls") or []
         if not chamadas:
@@ -2601,17 +2654,24 @@ ALUCINACOES = ("obrigado", "obrigada", "legendas pela comunidade", "amara.org", 
                "tchau", "valeu", "e ai", "ate a proxima", "legenda", "transcricao", "...", "musica")
 
 
-def transcrever(wav, forcar=False):
+IDIOMA_OUVIDO = ["portuguese"]   # idioma da última fala (o modo tradutor usa)
+
+
+def transcrever(wav, forcar=False, idioma="pt"):
+    """idioma=None: o Whisper descobre o idioma sozinho (modo tradutor)."""
     limite = uuid.uuid4().hex
     partes = []
-    for nome, valor in (("model", config.MODELO_VOZ), ("language", "pt"), ("response_format", "verbose_json"),
-                         ("temperature", "0")):
+    campos = [("model", config.MODELO_VOZ), ("response_format", "verbose_json"), ("temperature", "0")]
+    if idioma:
+        campos.append(("language", idioma))
+    for nome, valor in campos:
         partes.append(f'--{limite}\r\nContent-Disposition: form-data; name="{nome}"\r\n\r\n{valor}\r\n'.encode())
     partes.append(f'--{limite}\r\nContent-Disposition: form-data; name="file"; filename="fala.wav"\r\n'
                   f'Content-Type: audio/wav\r\n\r\n'.encode() + wav + b"\r\n")
     partes.append(f"--{limite}--\r\n".encode())
     r = _requisicao("/audio/transcriptions", b"".join(partes), f"multipart/form-data; boundary={limite}")
     texto = (r.get("text") or "").strip()
+    IDIOMA_OUVIDO[0] = (r.get("language") or ("portuguese" if idioma == "pt" else "")).lower()
     # descarta quando o próprio Whisper acha que não tinha fala (barulho, música, respiração)
     segs = r.get("segments") or []
     if segs:
@@ -2635,13 +2695,23 @@ def transcrever(wav, forcar=False):
 # ============================================================
 #  VOZ (edge-tts)
 # ============================================================
-def _tocar_mp3(arq):
-    """Toca mp3 usando o próprio Windows (sem pygame)."""
+def _tocar_mp3(arq, ao_comecar=None):
+    """Toca mp3 usando o próprio Windows (sem pygame). ao_comecar(duração) é chamado na hora que o som sai."""
     import ctypes
     mci = ctypes.windll.winmm.mciSendStringW
     mci("close jarvisvoz", None, 0, 0)
     if mci(f'open "{arq}" type mpegvideo alias jarvisvoz', None, 0, 0) != 0:
         raise RuntimeError("não consegui abrir o áudio")
+    if ao_comecar:
+        dur = 0.0
+        try:
+            buf = ctypes.create_unicode_buffer(32)
+            mci("set jarvisvoz time format milliseconds", None, 0, 0)
+            if mci("status jarvisvoz length", buf, 32, 0) == 0:
+                dur = int(buf.value or 0) / 1000
+        except Exception:
+            pass
+        ao_comecar(dur)
     erro = mci("play jarvisvoz wait", None, 0, 0)
     mci("close jarvisvoz", None, 0, 0)
     if erro != 0:
@@ -2705,11 +2775,13 @@ def _sintetizar(texto, arq):
     """Gera o mp3 e devolve também quando cada palavra começa/termina (para a animação seguir a voz)."""
     import edge_tts
 
+    voz = VOZ_TEMP.get("voz") or config.VOZ
+
     async def gerar():
         try:
-            com = edge_tts.Communicate(texto, config.VOZ, rate=config.VELOCIDADE_VOZ, boundary="WordBoundary")
+            com = edge_tts.Communicate(texto, voz, rate=config.VELOCIDADE_VOZ, boundary="WordBoundary")
         except TypeError:                                    # edge-tts antigo
-            com = edge_tts.Communicate(texto, config.VOZ, rate=config.VELOCIDADE_VOZ)
+            com = edge_tts.Communicate(texto, voz, rate=config.VELOCIDADE_VOZ)
         audio, palavras = bytearray(), []
         async for parte in com.stream():
             if parte["type"] == "audio":
@@ -2722,22 +2794,52 @@ def _sintetizar(texto, arq):
     return arq, palavras
 
 
+VOZ_TEMP = {}       # {"voz": "en-US-..."} enquanto o modo tradutor fala em outro idioma
 VOZ_AGORA = {}      # o que está sendo falado agora (a animação lê daqui)
+
+
+def _posicoes_palavras(pedaco, palavras):
+    """Onde cada palavra termina dentro do texto do pedaço (para a legenda acender no lugar certo)."""
+    fins, cursor, baixo = [], 0, pedaco.lower()
+    for _ini, _dur, txt in palavras:
+        achou = baixo.find((txt or "").lower(), cursor) if txt else -1
+        if achou >= 0 and achou - cursor < 40:
+            cursor = achou + len(txt)
+        else:
+            cursor = min(len(pedaco), cursor + len(txt or "") + 1)
+        fins.append(cursor)
+    return fins
 
 
 def estado_da_fala():
     """(intensidade 0-1, fração do texto já falada) enquanto ele fala; None se não tem informação."""
     v = VOZ_AGORA
-    if not v or not v.get("palavras"):
+    if not v or "inicio" not in v:
         return None
     dt = time.time() - v["inicio"]
+    if dt < 0:
+        return 0.12, v["antes"] / max(1, v["total"])
+    palavras, dur, tam = v.get("palavras") or [], v.get("dur") or 0.0, v.get("tam") or 0
+    # as marcas das palavras só valem se baterem com a duração real do áudio
+    if palavras and dur:
+        fim = palavras[-1][0] + palavras[-1][1]
+        confiavel = 0.5 * dur <= fim <= 1.3 * dur
+    else:
+        confiavel = bool(palavras)
+    if not confiavel:
+        if not dur:
+            return None
+        p = min(1.0, dt / dur)
+        frac = min(1.0, (v["antes"] + tam * p) / max(1, v["total"]))
+        return 0.35 + 0.45 * abs(math.sin(dt * 8.5)), frac
     nivel, falado = 0.12, 0
-    for ini, dur, txt in v["palavras"]:
+    fins = v.get("fins") or []
+    for k, (ini, dur_p, txt) in enumerate(palavras):
         if dt < ini:
             break
-        falado += len(txt) + 1
-        if dt <= ini + max(dur, 0.08):
-            p = (dt - ini) / max(dur, 0.08)
+        falado = fins[k] if k < len(fins) else falado + len(txt) + 1
+        if dt <= ini + max(dur_p, 0.08):
+            p = (dt - ini) / max(dur_p, 0.08)
             forca = min(1.0, 0.55 + len(txt) * 0.06)       # palavras longas "batem" mais forte
             nivel = 0.25 + 0.75 * forca * math.sin(math.pi * min(1.0, p)) ** 0.6
     frac = min(1.0, (v["antes"] + falado) / max(1, v["total"]))
@@ -2791,10 +2893,10 @@ def _falar(texto):
             log(f"voz: começou a falar em {time.time() - inicio:.1f}s ({len(pedacos)} pedaço(s))")
             primeiro = False
         VOZ_AGORA.clear()
-        VOZ_AGORA.update(inicio=time.time() + 0.05, palavras=palavras, total=len(limpo),
-                         antes=sum(len(p) + 1 for p in pedacos[:i]))
+        VOZ_AGORA.update(inicio=time.time() + 0.3, palavras=palavras, total=len(limpo), tam=len(pedacos[i]),
+                         fins=_posicoes_palavras(pedacos[i], palavras), antes=sum(len(p) + 1 for p in pedacos[:i]))
         try:
-            _tocar_mp3(item)
+            _tocar_mp3(item, ao_comecar=lambda d: VOZ_AGORA.update(inicio=time.time() + 0.03, dur=d))
         except Exception as e:
             log(f"voz: não consegui tocar o áudio ({e!r}); usando a voz do Windows")
             try:

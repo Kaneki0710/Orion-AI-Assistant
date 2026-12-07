@@ -165,6 +165,8 @@ def proximo_comando(ouvido, segundos):
     wav = esperar_fala(ouvido, segundos)
     if not wav:
         return ""
+    if not J.EXTRAS.e_o_dono(wav):
+        return ""
     estado("pensando", "…")
     texto = transcrever_seguro(wav)
     if not texto:
@@ -192,6 +194,9 @@ def sessao(ouvido, comando):
         direto = False
         if J.RECURSOS.DITADO["ativo"]:        # "escreve o que eu falar"
             ditar(ouvido)
+            break
+        if J.EXTRAS.TRADUTOR["ativo"]:        # "modo tradutor em inglês"
+            traduzir_ao_vivo(ouvido)
             break
         if not continuar or not config.MODO_CONVERSA:
             break
@@ -248,6 +253,61 @@ def avisar_lembrete(texto, atrasado):
         estado("dormindo", "", "")
 
 
+def avisar(texto):
+    """Avisos que o Orion dá sozinho (chuva, disco cheio, versão nova, notificação, instalação pronta)."""
+    J.log(f"aviso: {texto}")
+    estava_dormindo = E.modo == "dormindo"
+    if estava_dormindo:
+        estado("falando", "🔔  Aviso", texto)
+        if config.SONS:
+            SONS.tocar("abrir", esperar=True)
+    J.falar(texto)
+    if estava_dormindo and E.modo == "falando":
+        time.sleep(1.5)
+        estado("dormindo", "", "")
+        if config.SONS:
+            SONS.tocar("fechar")
+
+
+def traduzir_ao_vivo(ouvido):
+    """Modo tradutor: cada fala é traduzida e repetida no outro idioma, até 'para de traduzir'."""
+    X = J.EXTRAS
+    nome = X.IDIOMAS[X.TRADUTOR["idioma"]][1]
+    J.log(f"modo tradutor ligado ({nome})")
+    while X.TRADUTOR["ativo"] and not E.sair and not E.dispensar:
+        estado("ouvindo", "", f"🌐  Tradutor português ⇄ {nome}… diga “para de traduzir” para sair")
+        wav = esperar_fala(ouvido, 90)
+        if not wav:
+            break                                        # 90 s sem ninguém falar: encerra
+        estado("pensando", "…")
+        try:
+            texto = J.transcrever(wav, idioma=None)
+        except Exception as e:
+            J.log(f"tradutor: {e!r}")
+            continue
+        if not texto:
+            continue
+        if re.fullmatch(X.PARAR_TRADUTOR, re.sub(r"[^\w ]", "", J._normalizar(texto)).strip()):
+            break
+        try:
+            traducao, voz = X.traduzir(texto, J.IDIOMA_OUVIDO[0])
+        except Exception as e:
+            J.log(f"tradutor: {e!r}")
+            traducao, voz = "", None
+        if not traducao:
+            continue
+        estado("falando", texto, traducao)
+        J.VOZ_TEMP["voz"] = voz
+        try:
+            J.falar(traducao)
+        finally:
+            J.VOZ_TEMP.clear()
+    X.TRADUTOR["ativo"] = False
+    J.log("modo tradutor desligado")
+    estado("falando", "", "Modo tradutor desligado.")
+    J.falar("Modo tradutor desligado.")
+
+
 def iniciar_atalho():
     """Tecla de atalho global (ex: Ctrl+Alt+O) para chamar ou esconder o Orion."""
     combo = (config.ATALHO_CHAMAR or "").lower().replace(" ", "")
@@ -292,6 +352,43 @@ def iniciar_atalho():
 FALA_VELHA = 5.0   # segundos: falas mais antigas que isso (fila acumulada) são descartadas
 
 
+_AVISO_CHAVE = [0.0]
+_ASSISTENTE_ABERTO = [None]
+
+
+def abrir_configuracao_inicial():
+    """Abre o "Vamos configurar o seu Orion" (só uma janela por vez). Roda na thread da interface."""
+    janela = _ASSISTENTE_ABERTO[0]
+    try:
+        if janela is not None and janela.winfo_exists():
+            janela.deiconify()
+            janela.lift()
+            janela.focus_force()
+            return
+    except Exception:
+        pass
+    try:
+        import orion_config_ui
+        _ASSISTENTE_ABERTO[0] = orion_config_ui.configurar_orion(APP)
+    except Exception as e:
+        J.log(f"erro na configuração inicial: {e!r}")
+
+
+def sem_chave():
+    """Sem a chave do Groq ele não entende a voz: avisa (no máximo 1x por minuto) e abre a configuração."""
+    if J.CHAVE:
+        return False
+    if time.time() - _AVISO_CHAVE[0] > 60:
+        _AVISO_CHAVE[0] = time.time()
+        msg = "Falta a sua chave grátis do Groq. Abri a configuração para você colar."
+        estado("falando", "", msg)
+        J.falar(msg)
+        estado("dormindo", "", "")
+        if APP:
+            APP.root.after(0, abrir_configuracao_inicial)
+    return True
+
+
 def loop_voz():
     if J.PORTEIRO is None:
         J.PORTEIRO = J.Porteiro()
@@ -299,6 +396,7 @@ def loop_voz():
     if APP:
         APP.ouvido = ouvido
     J.RECURSOS.iniciar_relogio(avisar_lembrete)
+    J.EXTRAS.iniciar_vigia(avisar)
     estado("falando", "", f"{config.NOME_ASSISTENTE} online.")
     J.falar(f"{config.NOME_ASSISTENTE} online.")
     estado("dormindo", "", "")
@@ -307,7 +405,8 @@ def loop_voz():
         try:
             if E.chamado:
                 E.chamado = False
-                sessao(ouvido, "")
+                if not sem_chave():
+                    sessao(ouvido, "")
                 continue
             fala = ouvido.proxima_fala(espera=0.3)
             if not fala or E.pausado:
@@ -320,6 +419,12 @@ def loop_voz():
                 nivel = porteiro.nivel(fala.local)
                 if not nivel:
                     continue                                  # não ouviu "Orion": nem manda para a internet
+            if not J.CHAVE:                                   # sem chave não dá para entender a fala
+                if nivel == "forte":
+                    sem_chave()
+                continue
+            if not J.EXTRAS.e_o_dono(fala.wav):              # "só obedecer minha voz" (desligado = sempre passa)
+                continue
             texto = transcrever_seguro_forcado(fala.wav) if nivel == "forte" else transcrever_seguro(fala.wav)
             comando = J.separar_comando(texto) if texto else None
             if comando is None and nivel == "forte":          # o detector local ouviu "ei Orion" com certeza
@@ -706,9 +811,7 @@ class App:
         modo_desenho = modo if ativo else "dormindo"
         if galaxia:
             try:
-                l1, l2 = self._textos_legenda(modo_desenho)
-                fala = J.estado_da_fala() if modo_desenho == "falando" else None
-                revelar = fala[1] if fala else 1.0
+                l1, l2, revelar = self._textos_legenda(modo_desenho)
                 img = self.gal.desenhar(t, modo_desenho, self.nivel, 1 + 0.015 * math.sin(t * 2.4), l1, l2,
                                         entrada=p_in, saida=p_out, revelar=revelar)
                 self.gal_janela.mostrar(img, self.base_x + int(flutua_x), self.base_y + int(desloc_y), alpha)
@@ -802,8 +905,30 @@ class App:
             self._cache[item] = chave
             self._lote.append(f"{self._cw} itemconfigure {item} " + " ".join(f"-{k} {{{v}}}" for k, v in kw.items()))
 
+    def _paginas(self, texto, limite=175):
+        """Divide uma resposta longa em páginas que cabem na legenda (de preferência no fim das frases)."""
+        if getattr(self, "_pag_cache", (None,))[0] == texto:
+            return self._pag_cache[1]
+        paginas, atual = [], ""
+        for frase in re.split(r"(?<=[.!?…;:])\s+", texto.strip()):
+            for palavra in frase.split():
+                if atual and len(atual) + 1 + len(palavra) > limite:
+                    paginas.append(atual)
+                    atual = palavra
+                else:
+                    atual = (atual + " " + palavra).strip()
+            if atual and len(atual) > limite * 0.55:             # frase terminou e a página já está boa
+                paginas.append(atual)
+                atual = ""
+        if atual:
+            paginas.append(atual)
+        paginas = paginas or [texto]
+        self._pag_cache = (texto, paginas)
+        return paginas
+
     def _textos_legenda(self, modo):
-        l1, l2 = "", ""
+        """(linha de cima, resposta, quanto da resposta já foi falado 0-1)."""
+        l1, l2, revelar = "", "", 1.0
         if config.MOSTRAR_LEGENDA:
             if E.voce and E.voce != "…":
                 l1 = E.voce
@@ -812,12 +937,29 @@ class App:
             if not l1 and not l2 and modo == "ouvindo":
                 l1 = "Pode falar…"
         l1 = l1 if len(l1) <= 120 else l1[:117] + "…"
-        l2 = l2 if len(l2) <= 180 else l2[:177] + "…"
-        return l1, l2
+        if len(l2) > 180:
+            # resposta longa: mostra a página que está sendo falada agora (antes mostrava só o começo)
+            paginas = self._paginas(l2)
+            fala = J.estado_da_fala() if modo == "falando" else None
+            pos = (fala[1] if fala else 0.0) * len(l2)
+            inicio = 0
+            for k, pg in enumerate(paginas):
+                fim = inicio + len(pg) + 1
+                if pos < fim or k == len(paginas) - 1:
+                    revelar = max(0.0, min(1.0, (pos - inicio) / max(1, len(pg)))) if fala else 1.0
+                    l2 = pg if len(paginas) == 1 or k == len(paginas) - 1 else pg + " …"
+                    if k:
+                        l1 = ""                                       # nas páginas seguintes, só a resposta
+                    break
+                inicio = fim
+        elif modo == "falando":
+            fala = J.estado_da_fala()
+            revelar = fala[1] if fala else 1.0
+        return l1, l2, revelar
 
     def _legenda(self, modo):
         c = self.c
-        l1, l2 = self._textos_legenda(modo)
+        l1, l2, _ = self._textos_legenda(modo)
         if (l1, l2) == self.legenda_atual:
             return
         self.legenda_atual = (l1, l2)
@@ -922,14 +1064,8 @@ if __name__ == "__main__":
     APP.bandeja = iniciar_bandeja()
     APP.E = E
     SONS.preparar()                                # gera os efeitos sonoros em segundo plano
-    if not config.ja_escolheu("CONFIGURADO"):      # primeira vez: "Vamos configurar o seu Orion"
-        def _configurar():
-            try:
-                import orion_config_ui
-                orion_config_ui.configurar_orion(APP)
-            except Exception as e:
-                J.log(f"erro na configuração inicial: {e!r}")
-        APP.root.after(1200, _configurar)
+    if not config.ja_escolheu("CONFIGURADO") or not J.CHAVE:   # primeira vez (ou sem chave): "Vamos configurar"
+        APP.root.after(1200, abrir_configuracao_inicial)
     iniciar_atalho()
     threading.Thread(target=loop_voz, daemon=True).start()
     try:

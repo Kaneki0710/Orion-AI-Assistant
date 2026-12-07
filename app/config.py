@@ -50,6 +50,12 @@ NOMES_BASE = ["orion", "jarvis"]
 # ------------------------------------------------------------
 MODO_CONVERSA = True    # depois de responder, continua ouvindo sem precisar do "Hey Orion"
 CONVERSA_SEGUNDOS = 8   # por quanto tempo
+
+PERSONALIDADE = "padrao"   # padrao, jarvis, serio, engracado, direto, amigavel
+AVISOS = True              # avisa sozinho: chuva chegando, disco cheio, memória alta, versão nova
+LER_NOTIFICACOES = False   # lê em voz alta as notificações novas do Windows (WhatsApp, Discord...)
+SO_MINHA_VOZ = False       # só obedece a voz cadastrada nas Configurações
+RIGOR_VOZ = 5              # 1 = aceita vozes parecidas ... 10 = bem rigoroso
 PALAVRA_DISPENSAR = "dispensado"   # fale isso (ou "pode minimizar") para ele se esconder
 MOSTRAR_LEGENDA = True  # mostra o que você falou e a resposta embaixo da bolinha
 TAMANHO_BOLINHA = 1.0   # 1.0 normal, 1.3 maior, 0.8 menor
@@ -172,7 +178,8 @@ ARQ_PERSONALIZADAS = _caminhos.DADOS / "configuracoes.json"
 EDITAVEIS = {"SEU_NOME", "NOME_ASSISTENTE", "VOZ", "VELOCIDADE_VOZ", "MODO_CONVERSA", "CONVERSA_SEGUNDOS",
              "PALAVRA_DISPENSAR", "MOSTRAR_LEGENDA", "TAMANHO_BOLINHA", "TEMA", "SENSIBILIDADE",
              "ORB_CENTRAL", "TAMANHO_CENTRAL", "CIDADE", "ATALHO_CHAMAR", "VISUAL",
-             "SONS", "VOLUME_SONS", "CONFIGURADO"}
+             "SONS", "VOLUME_SONS", "CONFIGURADO",
+             "PERSONALIDADE", "AVISOS", "LER_NOTIFICACOES", "SO_MINHA_VOZ", "RIGOR_VOZ"}
 
 
 def _carregar_personalizadas():
