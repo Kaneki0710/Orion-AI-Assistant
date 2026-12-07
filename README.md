@@ -6,7 +6,7 @@ Assistente de voz para Windows, em português, no estilo Jarvis. Você fala **"H
 um orb com a constelação de Órion sobe da barra de tarefas e ele faz o que você pedir no seu PC.
 Usa IA **gratuita** (Groq / Google Gemini).
 
-> ⚠️ **Alpha Test (v0.3.0-alpha)**: versão de teste. Pode ter bugs.
+> ⚠️ **Alpha Test (v0.3.1-alpha)**: versão de teste. Pode ter bugs.
 
 ![Visual Galáxia](docs/galaxia_animada.gif)
 

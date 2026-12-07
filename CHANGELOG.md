@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.3.1-alpha (07/12/2026)
+**Novidades**
+- 🎨 **Configurações com visual novo**: azul-noite, cartões e botões arredondados, cabeçalho com estrelas, versão e status na lateral
+- 🧭 **Tela da primeira vez** refeita, com painel da galáxia e lista de passos
+- 📦 **Instalador novo**: janela escura com a galáxia no topo, interruptores, barra de progresso e tela "Tudo pronto!"
+- 🛰️ **Ele sabe o próprio repositório**: "me manda o link do seu GitHub" fala e copia o link; "abre o seu GitHub" abre
+
+**Correções**
+- "O que tem na minha tela": imagem menor (gasta menos do limite grátis), espera e tenta de novo no limite por minuto e avisa direito
+- Rodar um arquivo de código das suas pastas que não é um script cadastrado
+
 ## v0.3.0-alpha (07/12/2026)
 **Novidades**
 - 🧭 **Configuração inicial** ("Vamos configurar o seu Orion"): nome, chave do Groq, visual e sons
