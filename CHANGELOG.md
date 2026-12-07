@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.2-alpha (07/12/2026)
+**Pequenas correções**
+- Mais rápido quando um modelo bate o limite: agora tenta primeiro os três modelos do Groq (respondem em 1-2 s) e só depois a reserva do Gemini (mais lenta e às vezes lotada)
+- Acha a janela mesmo com o nome um pouco diferente ("fecha o eterno" fecha o Eternum, "discórdia" acha o Discord)
+- Não diz mais que fez algo quando a ferramenta respondeu que não conseguiu: fala o que deu errado
+
 ## v0.4.1-alpha (07/12/2026)
 **Pequenas correções**
 - Não fica mais preso em "modelos no limite": a resposta reservada é bem menor (o Groq conta a reserva no limite por minuto) e ele espera no máximo uns 20 s antes de trocar de modelo
