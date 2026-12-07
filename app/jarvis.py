@@ -240,6 +240,7 @@ def prompt_sistema():
     agora = datetime.datetime.now().strftime("%a %d/%m/%Y %H:%M")
     fatos = "\n".join(f"- {f}" for f in memoria) or "(nada)"
     return f"""Você é {config.NOME_ASSISTENTE}, assistente de voz pessoal (estilo Jarvis) no PC Windows do usuário. Chame-o de "{config.SEU_NOME or 'senhor'}".
+Sobre você: Orion AI Assistant versão {CAMINHOS.VERSAO}, feito em Python, código aberto no GitHub: {CAMINHOS.REPOSITORIO} (ao falar o link, diga "github ponto com barra Kaneki0710 barra Orion-AI-Assistant"; se pedirem o link, use repositorio_do_orion).
 Fale em pt-BR, curto (1-2 frases), sem markdown/emojis: a resposta vira voz. Confiante, humor seco ocasional. Agora: {agora}.
 Memória do usuário:
 {fatos}
@@ -334,8 +335,24 @@ def buscar_na_internet(pergunta):
         except RateLimitError as e:
             ESFRIANDO[modelo] = time.time() + max(_espera_do_erro(str(e)), 5)
         except Exception as e:
-            log(f"busca na internet falhou ({modelo}): {str(e)[:150]}")
+            log(f"busca na internet falhou ({modelo}): {str(e)[:500]}")
     return "Não consegui pesquisar agora. Se quiser, abro a pesquisa no navegador."
+
+
+def repositorio_do_orion(abrir=False):
+    """Link do código do próprio Orion: copia para a área de transferência (e abre, se pedir)."""
+    url = CAMINHOS.REPOSITORIO
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $env:ORION_URL"], timeout=15,
+                       env={**os.environ, "ORION_URL": url}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        copiado = True
+    except Exception:
+        copiado = False
+    if abrir:
+        webbrowser.open(url)
+        return "Abri o meu repositório no GitHub."
+    return ("Meu código fica no GitHub: Kaneki0710 barra Orion AI Assistant."
+            + (" Copiei o link, é só colar." if copiado else ""))
 
 
 def pesquisar_web(consulta, onde="google"):
@@ -366,6 +383,13 @@ def rodar_script(nome):
                 caminho = v
                 break
     if not caminho or not os.path.exists(caminho):
+        # não é um script cadastrado: se for um arquivo de código das pastas liberadas, roda ele
+        try:
+            p = _existente(nome)
+            if p.is_file() and p.suffix.lower() in (".py", ".java", ".js"):
+                return executar_codigo(str(p), janela=True)
+        except Exception:
+            pass
         return f"Script '{nome}' não encontrado. Disponíveis: {', '.join(config.SCRIPTS) or 'nenhum'}"
     subprocess.Popen([sys.executable, caminho], cwd=os.path.dirname(caminho),
                      creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
@@ -1893,6 +1917,7 @@ FUNCOES = {
     "salvar_memoria": salvar_memoria,
     "esquecer_memoria": esquecer_memoria,
     "buscar_na_internet": buscar_na_internet,
+    "repositorio_do_orion": repositorio_do_orion,
     "abrir_programa": abrir_programa,
     "abrir_site": abrir_site,
     "pesquisar_web": pesquisar_web,
@@ -1945,6 +1970,8 @@ FERRAMENTAS = [
     _f("abrir_programa", "Abre um programa do PC. Disponíveis: " + ", ".join(config.PROGRAMAS),
        {"nome": {"type": "string"}}, ["nome"]),
     _f("abrir_site", "Abre um site no navegador.", {"url": {"type": "string"}}, ["url"]),
+    _f("repositorio_do_orion", "Link do repositório do PRÓPRIO Orion no GitHub (o seu código). Copia o link; "
+       "abrir=true abre no navegador.", {"abrir": {"type": "boolean"}}, []),
     _f("buscar_na_internet", "Pesquisa na internet e devolve a resposta para VOCÊ falar (não abre nada). Use para "
        "coisas atuais ou que você não sabe: notícias, resultados de jogos, preços, cotação, lançamentos, quem é o atual X, "
        "horários de eventos, informações de lugares.", {"pergunta": {"type": "string"}}, ["pergunta"]),
@@ -2068,6 +2095,7 @@ FERRAMENTAS = [
 # Só manda para a IA as ferramentas que fazem sentido para o pedido.
 GRUPOS = {
     "base": (None, ["salvar_memoria", "esquecer_memoria", "abrir_programa", "abrir_site", "buscar_na_internet",
+                    "repositorio_do_orion",
                     "pesquisar_web", "controlar_volume", "atalho"]),
     "janelas": (r"janela|foc|minimiz|maximiz|restaur|fech|frente|traz|digit|escrev|aberto|aberta|aba|monitor|tela|"
                 r"manda|move|joga|passa|primario|principal|secundario",
@@ -2094,7 +2122,7 @@ GRUPOS = {
 }
 GRUPOS_ANTERIORES = set()
 # ações que não precisam da IA falar depois: a resposta é montada aqui (economiza metade)
-SIMPLES = {"buscar_na_internet", "mover_arquivo", "copiar_arquivo", "renomear_arquivo", "apagar_arquivo", "desfazer_arquivo",
+SIMPLES = {"buscar_na_internet", "repositorio_do_orion", "mover_arquivo", "copiar_arquivo", "renomear_arquivo", "apagar_arquivo", "desfazer_arquivo",
            "editar_planilha", "manter_resolucao", "desfazer_resolucao", "tema_do_windows", "luz_noturna", "transparencia", "abrir_configuracao",
            "papel_de_parede", "plano_de_energia", "desligar_pc", "mover_janela_monitor", "abrir_no_vscode", "criar_pasta", "abrir_arquivo", "abrir_programa", "abrir_site", "pesquisar_web", "controlar_volume", "atalho",
            "controlar_janela", "salvar_memoria", "esquecer_memoria", "rodar_script", "digitar_texto"}
@@ -2139,6 +2167,9 @@ def comando_local(texto):
         resposta = _resposta_confirmacao(t)
         if resposta:
             return resposta
+    if re.search(r"\b(seu|teu|do orion|o seu|o teu)\b.*\b(repositorio|github|git hub|codigo fonte|codigo)\b"
+                 r"|\b(repositorio|github|git hub)\b.*\b(seu|teu|do orion)\b", t):
+        return repositorio_do_orion(abrir=bool(re.match(r"(abre|abrir|abra|mostra|me mostra|entra)", t)))
     m = re.fullmatch(r"(liga|ligar|ativa|ativar|acende|desliga|desligar|desativa|desativar|tira|apaga)( a)? "
                      r"(luz noturna|luz azul|filtro de luz azul|modo noturno)", t)
     if m:

@@ -257,9 +257,9 @@ def _print_da_tela():
     except Exception:
         pass
     img = ImageGrab.grab(bbox=caixa, all_screens=True).convert("RGB")
-    img.thumbnail((1600, 1600))
+    img.thumbnail((1152, 1152))          # menor = bem menos tokens (o plano grátis tem limite por minuto)
     buf = io.BytesIO()
-    img.save(buf, "JPEG", quality=80)
+    img.save(buf, "JPEG", quality=72)
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
@@ -274,20 +274,34 @@ def ver_tela(pergunta="O que tem na minha tela?"):
               f"Pergunta: {pergunta}")
     msgs = [{"role": "user", "content": [{"type": "text", "text": pedido},
                                          {"type": "image_url", "image_url": {"url": imagem}}]}]
+    espera_minima = None
     for provedor, modelo in config.MODELOS_VISAO:
         base, chave = J.PROVEDORES.get(provedor, (None, ""))
         if not chave:
             continue
-        try:
-            r = J._requisicao("/chat/completions", json.dumps(
-                {"model": modelo, "messages": msgs, "max_tokens": 400, "temperature": 0.3}).encode("utf-8"),
-                "application/json", base, chave)
-            texto = J._limpar_resposta(r["choices"][0]["message"].get("content") or "", modelo)
-            if texto:
-                J.log(f"ver_tela com {modelo}")
-                return texto
-        except Exception as e:
-            J.log(f"ver_tela: {modelo} falhou: {str(e)[:150]}")
+        for tentativa in range(2):
+            try:
+                r = J._requisicao("/chat/completions", json.dumps(
+                    {"model": modelo, "messages": msgs, "max_tokens": 400, "temperature": 0.3}).encode("utf-8"),
+                    "application/json", base, chave)
+                texto = J._limpar_resposta(r["choices"][0]["message"].get("content") or "", modelo)
+                if texto:
+                    J.log(f"ver_tela com {modelo}")
+                    return texto
+                break
+            except Exception as e:
+                msg = str(e)
+                J.log(f"ver_tela: {modelo} falhou: {msg[:500]}")
+                if "rate limit" in msg.lower() or "429" in msg:
+                    espera = J._espera_do_erro(msg)
+                    espera_minima = espera if espera_minima is None else min(espera, espera_minima)
+                    if tentativa == 0 and espera <= 12:          # limite por minuto: espera um pouco e tenta de novo
+                        time.sleep(espera + 0.5)
+                        continue
+                break
+    if espera_minima is not None:
+        quando = "um minutinho" if espera_minima <= 90 else f"uns {round(espera_minima / 60)} minutos"
+        return f"O modelo que enxerga a tela atingiu o limite grátis. Tenta de novo daqui a {quando}."
     return "Não consegui analisar a tela agora (os modelos com visão estão indisponíveis)."
 
 

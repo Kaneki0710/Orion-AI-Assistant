@@ -18,16 +18,19 @@ import jarvis as J
 import orion_tema
 
 # ---------- cores (tema escuro do Windows 11) ----------
-FUNDO = "#202020"
-CARTAO = "#2b2b2b"
-CARTAO_HOVER = "#323232"
-BORDA = "#1c1c1c"
-CONTROLE = "#373737"
-CONTROLE_HOVER = "#3f3f3f"
-TEXTO = "#ffffff"
-TEXTO2 = "#c5c5c5"
-TEXTO3 = "#9a9a9a"
-NAV_SEL = "#2d2d2d"
+FUNDO = "#0e1117"          # fundo azul-noite (combina com a galáxia)
+LATERAL = "#0a0d12"
+CARTAO = "#161b24"
+CARTAO_HOVER = "#1c2230"
+BORDA = "#232b38"
+CONTROLE = "#222a37"
+CONTROLE_HOVER = "#2b3445"
+CAMPO = "#0f141c"
+TEXTO = "#f2f5fa"
+TEXTO2 = "#b9c2d0"
+TEXTO3 = "#7d889a"
+NAV_SEL = "#182030"
+NAV_HOVER = "#131925"
 
 VOZES = [
     ("pt-BR-AntonioNeural", "Antonio (masculina)"),
@@ -96,13 +99,36 @@ class Assistente:
             top.iconphoto(False, self._img_icone)
         except Exception:
             pass
-        self.corpo = tk.Frame(top, bg=FUNDO, width=560, height=380)
-        self.corpo.pack(fill="both", padx=28, pady=(24, 8))
+        # painel da esquerda: arte da galáxia + lista de passos (desenhado uma vez)
+        self.lado = tk.Canvas(top, width=270, height=500, bg=LATERAL, highlightthickness=0)
+        self.lado.pack(side="left", fill="y")
+        self._arte = self._arte_lateral()
+        if self._arte:
+            self.lado.create_image(0, 0, anchor="nw", image=self._arte)
+        self.lado.create_text(28, 36, text=config.NOME_ASSISTENTE, anchor="w", fill=TEXTO, font=UI.fonte(18, "bold"))
+        self.lado.create_text(29, 62, text=f"Assistente de voz  ·  v{J.CAMINHOS.VERSAO}", anchor="w", fill=TEXTO3,
+                              font=UI.fonte(9))
+        nomes = {"bem_vindo": "Boas-vindas", "chave": "Chave do Groq", "visual": "Visual", "sons": "Sons",
+                 "pronto": "Tudo pronto"}
+        self.marcas = []
+        y0 = 500 - 44 * len(self.passos) - 24
+        for k, p in enumerate(self.passos):
+            y = y0 + k * 44
+            bola = self.lado.create_oval(28, y - 11, 50, y + 11, fill=LATERAL, outline=TEXTO3, width=2)
+            num = self.lado.create_text(39, y, text=str(k + 1), fill=TEXTO3, font=UI.fonte(9, "bold"))
+            nome = self.lado.create_text(64, y, text=nomes[p], anchor="w", fill=TEXTO3, font=UI.fonte(10))
+            if k < len(self.passos) - 1:
+                self.lado.create_line(39, y + 13, 39, y + 31, fill=BORDA, width=2)
+            self.marcas.append((bola, num, nome))
+
+        direita = tk.Frame(top, bg=FUNDO)
+        direita.pack(side="left", fill="both")
+        self.corpo = tk.Frame(direita, bg=FUNDO, width=560, height=420)
+        self.corpo.pack(fill="both", padx=32, pady=(32, 8))
         self.corpo.pack_propagate(False)
-        rodape = tk.Frame(top, bg=FUNDO)
-        rodape.pack(fill="x", padx=28, pady=(0, 20))
-        self.pontos = tk.Canvas(rodape, width=120, height=14, bg=FUNDO, highlightthickness=0)
-        self.pontos.pack(side="left")
+        rodape = tk.Frame(direita, bg=FUNDO)
+        rodape.pack(fill="x", padx=32, pady=(0, 24))
+        self.pontos = tk.Canvas(rodape, width=1, height=1, bg=FUNDO, highlightthickness=0)
         self.b_prox = Botao(rodape, "Próximo", self.proximo, acento=self.acento)
         self.b_prox.pack(side="right")
         self.b_volta = Botao(rodape, "Voltar", self.voltar)
@@ -118,12 +144,19 @@ class Assistente:
         for w in self.corpo.winfo_children():
             w.destroy()
         getattr(self, "passo_" + self.passos[self.i])()
-        self.pontos.delete("all")
-        for k in range(len(self.passos)):
-            x = 6 + k * 18
-            ativo = k == self.i
-            self.pontos.create_oval(x - (5 if ativo else 3), 7 - (5 if ativo else 3), x + (5 if ativo else 3),
-                                    7 + (5 if ativo else 3), fill=self.acento if k <= self.i else "#4a4a4a", outline="")
+        for k, (bola, num, nome) in enumerate(self.marcas):       # passos: feito ✓, atual, próximos
+            if k < self.i:
+                self.lado.itemconfigure(bola, fill=self.acento, outline=self.acento)
+                self.lado.itemconfigure(num, text="✓", fill=LATERAL)
+                self.lado.itemconfigure(nome, fill=TEXTO2, font=UI.fonte(10))
+            elif k == self.i:
+                self.lado.itemconfigure(bola, fill=LATERAL, outline=self.acento)
+                self.lado.itemconfigure(num, text=str(k + 1), fill=self.acento)
+                self.lado.itemconfigure(nome, fill=TEXTO, font=UI.fonte(10, "bold"))
+            else:
+                self.lado.itemconfigure(bola, fill=LATERAL, outline=TEXTO3)
+                self.lado.itemconfigure(num, text=str(k + 1), fill=TEXTO3)
+                self.lado.itemconfigure(nome, fill=TEXTO3, font=UI.fonte(10))
         ultimo = self.i == len(self.passos) - 1
         self.b_prox.configure(text="Começar" if ultimo else "Próximo")
         if self.i == 0:
@@ -173,21 +206,49 @@ class Assistente:
                     pass
             self.threading.Thread(target=falar, daemon=True).start()
 
+    def _arte_lateral(self):
+        """Fundo do painel: degradê escuro com a galáxia do tema no meio (renderizado uma vez)."""
+        try:
+            import random
+            from PIL import Image, ImageDraw, ImageTk
+            import orion_galaxia
+            w, h = 270, 500
+            img = Image.new("RGBA", (w, h), LATERAL)
+            d = ImageDraw.Draw(img)
+            topo = orion_tema.mistura(LATERAL, self.acento, 0.10)
+            for y in range(h):                                     # degradê do topo para baixo
+                d.line((0, y, w, y), fill=orion_tema.mistura(topo, LATERAL, min(1.0, y / (h * 0.75))))
+            rnd = random.Random(9)
+            for _ in range(70):
+                x, y, k = rnd.uniform(0, w), rnd.uniform(0, h), rnd.random()
+                r = 0.5 + 1.2 * k ** 3
+                d.ellipse((x - r, y - r, x + r, y + r), fill=orion_tema.mistura(LATERAL, self.T["estrela"], 0.2 + 0.6 * k))
+            g = orion_galaxia.Galaxia()
+            g.construir(0.78, self.T)
+            gal = g.desenhar(4.0, "falando", 0.45, 1.0)
+            gal = gal.crop((0, 0, gal.size[0], min(gal.size[1], int(g.cy * 2))))
+            img.alpha_composite(gal, ((w - gal.size[0]) // 2, 92))
+            d = ImageDraw.Draw(img)
+            d.line((w - 1, 0, w - 1, h), fill=BORDA)
+            return ImageTk.PhotoImage(img.convert("RGB"))
+        except Exception:
+            return None
+
     # ---------- peças ----------
     def _titulo(self, titulo, sub):
-        tk.Label(self.corpo, text=titulo, bg=FUNDO, fg=TEXTO, font=UI.fonte(18, "bold")).pack(anchor="w")
-        tk.Label(self.corpo, text=sub, bg=FUNDO, fg=TEXTO3, font=UI.fonte(10), wraplength=540,
-                 justify="left").pack(anchor="w", pady=(4, 16))
+        tk.Label(self.corpo, text=titulo, bg=FUNDO, fg=TEXTO, font=UI.fonte(20, "bold")).pack(anchor="w")
+        tk.Label(self.corpo, text=sub, bg=FUNDO, fg=TEXTO2, font=UI.fonte(10), wraplength=520,
+                 justify="left").pack(anchor="w", pady=(6, 20))
 
     def _entrada(self, valor, oculto=False):
-        borda = tk.Frame(self.corpo, bg="#3a3a3a", padx=1, pady=1)
+        borda = tk.Frame(self.corpo, bg=BORDA, padx=1, pady=1)
         borda.pack(anchor="w", fill="x")
-        e = tk.Entry(borda, bg="#2d2d2d", fg=TEXTO, insertbackground=TEXTO, relief="flat", bd=0,
+        e = tk.Entry(borda, bg=CAMPO, fg=TEXTO, insertbackground=TEXTO, relief="flat", bd=0,
                      highlightthickness=0, font=UI.fonte(12), show="•" if oculto else "")
         e.pack(fill="x", ipady=8, padx=10)
         e.insert(0, valor)
         e.bind("<FocusIn>", lambda ev: borda.configure(bg=self.acento))
-        e.bind("<FocusOut>", lambda ev: borda.configure(bg="#3a3a3a"))
+        e.bind("<FocusOut>", lambda ev: borda.configure(bg=BORDA))
         e.bind("<Return>", lambda ev: self.proximo())
         return e
 
@@ -200,26 +261,26 @@ class Assistente:
         def marcar(valor):
             self.escolhas[chave] = valor
             for v, cx in caixas.items():
-                cx.configure(bg=self.acento if v == valor else "#3a3a3a")
+                cx.configure(bg=self.acento if v == valor else BORDA)
             if ao_escolher:
                 ao_escolher(valor)
         for valor, titulo, selo, texto, desenho in opcoes:
-            caixa = tk.Frame(linha, bg="#3a3a3a", padx=2, pady=2, cursor="hand2")
+            caixa = tk.Frame(linha, bg=BORDA, padx=2, pady=2, cursor="hand2")
             caixa.pack(side="left", padx=(0, 12))
             miolo = tk.Frame(caixa, bg=CARTAO, padx=14, pady=12)
             miolo.pack()
-            cv = tk.Canvas(miolo, width=236, height=130, bg=CARTAO, highlightthickness=0)
+            cv = tk.Canvas(miolo, width=222, height=124, bg=CARTAO, highlightthickness=0)
             cv.pack()
             desenho(cv)
             tk.Label(miolo, text=titulo, bg=CARTAO, fg=TEXTO, font=UI.fonte(12, "bold")).pack(anchor="w", pady=(8, 0))
             tk.Label(miolo, text=selo, bg=CARTAO, fg=self.acento, font=UI.fonte(9, "bold")).pack(anchor="w")
-            tk.Label(miolo, text=texto, bg=CARTAO, fg=TEXTO2, font=UI.fonte(9), wraplength=236,
+            tk.Label(miolo, text=texto, bg=CARTAO, fg=TEXTO2, font=UI.fonte(9), wraplength=222,
                      justify="left").pack(anchor="w", pady=(4, 0))
             for w in (caixa, miolo, cv) + tuple(miolo.winfo_children()):
                 w.bind("<Button-1>", lambda e, v=valor: marcar(v))
             caixas[valor] = caixa
         for v, cx in caixas.items():               # marca o atual (sem tocar som ao abrir o passo)
-            cx.configure(bg=self.acento if v == self.escolhas[chave] else "#3a3a3a")
+            cx.configure(bg=self.acento if v == self.escolhas[chave] else BORDA)
 
     # ---------- passos ----------
     def passo_bem_vindo(self):
@@ -255,7 +316,7 @@ class Assistente:
             g = orion_galaxia.Galaxia()
             g.construir(0.75, self.T)
             img = g.desenhar(3.0, "falando", 0.6, 1.0)
-            fundo = Image.new("RGBA", img.size, (43, 43, 43, 255))
+            fundo = Image.new("RGBA", img.size, tuple(int(CARTAO[i:i + 2], 16) for i in (1, 3, 5)) + (255,))
             fundo.alpha_composite(img)
             fundo = fundo.crop((0, 0, img.size[0], min(img.size[1], int(g.cy * 2 + 4))))
             fundo.thumbnail((236, 130))
@@ -283,7 +344,7 @@ class Assistente:
                 x = 28 + i * 3.1
                 a = (22 if ligado else 2) * math.exp(-((i - 30) / 14) ** 2)
                 pts += (x, 65 + a * math.sin(i * 0.9))
-            cv.create_line(*pts, fill=self.acento if ligado else "#6a6a6a", width=2, smooth=True)
+            cv.create_line(*pts, fill=self.acento if ligado else TEXTO3, width=2, smooth=True)
             cv.create_text(118, 112, text="♪ abrir   ♪ fechar" if ligado else "silêncio", fill=TEXTO3,
                            font=UI.fonte(9))
 
@@ -308,11 +369,13 @@ class Assistente:
                              ("velocidade", f"{(config.ATALHO_CHAMAR or 'ctrl+alt+o').upper()} chama o Orion sem falar."),
                              ("mao", f"\"{config.PALAVRA_DISPENSAR.capitalize()}\" esconde o Orion; \"desliga o Orion\" fecha."),
                              ("geral", "Clique no ícone perto do relógio para as Configurações.")):
-            linha = tk.Frame(self.corpo, bg=CARTAO, padx=14, pady=10)
-            linha.pack(fill="x", pady=3)
+            cartao = Cartao(self.corpo)
+            cartao.pack(fill="x", pady=3)
+            linha = tk.Frame(cartao.dentro, bg=CARTAO, padx=14, pady=10)
+            linha.pack(fill="x")
             tk.Label(linha, text=ICONES[icone], bg=CARTAO, fg=self.acento, font=(UI.icones, 13)).pack(
                 side="left", padx=(0, 12))
-            tk.Label(linha, text=texto, bg=CARTAO, fg=TEXTO2, font=UI.fonte(10), wraplength=470,
+            tk.Label(linha, text=texto, bg=CARTAO, fg=TEXTO2, font=UI.fonte(10), wraplength=440,
                      justify="left").pack(side="left")
 
 
@@ -358,7 +421,7 @@ class Cartao(tk.Canvas):
         self.itemconfigure(self.janela, width=w - 2)
         self.configure(height=h)
         self.delete("fundo")
-        ret_arredondado(self, 0, 0, w - 1, h - 1, 8, fill=self.cor, outline=BORDA, tags="fundo")
+        ret_arredondado(self, 0, 0, w - 1, h - 1, 12, fill=self.cor, outline=BORDA, tags="fundo")
         self.tag_lower("fundo")
 
 
@@ -381,10 +444,10 @@ class Alternador(tk.Frame):
         c.delete("all")
         if self.valor:
             ret_arredondado(c, 1, 1, 41, 21, 10, fill=self.acento, outline=self.acento)
-            c.create_oval(24, 6, 34, 16, fill="#000000", outline="")
+            c.create_oval(23, 5, 35, 17, fill=FUNDO, outline="")
         else:
-            ret_arredondado(c, 1, 1, 41, 21, 10, fill=FUNDO, outline="#9a9a9a")
-            c.create_oval(7, 6, 17, 16, fill="#cfcfcf", outline="")
+            ret_arredondado(c, 1, 1, 41, 21, 10, fill=CONTROLE, outline=TEXTO3)
+            c.create_oval(7, 6, 17, 16, fill=TEXTO2, outline="")
         self.rotulo.configure(text="Ativado" if self.valor else "Desativado")
 
     def _clique(self, _=None):
@@ -417,10 +480,10 @@ class Deslizador(tk.Frame):
     def _desenhar(self):
         c, x = self.c, self._x()
         c.delete("all")
-        c.create_line(10, 12, self.L - 10, 12, fill="#8a8a8a", width=4, capstyle="round")
+        c.create_line(10, 12, self.L - 10, 12, fill=CONTROLE_HOVER, width=4, capstyle="round")
         c.create_line(10, 12, x, 12, fill=self.acento, width=4, capstyle="round")
-        c.create_oval(x - 10, 2, x + 10, 22, fill="#454545", outline="#5a5a5a")
-        c.create_oval(x - 5, 7, x + 5, 17, fill=self.acento, outline="")
+        c.create_oval(x - 9, 3, x + 9, 21, fill=FUNDO, outline=self.acento, width=2)
+        c.create_oval(x - 4, 8, x + 4, 16, fill=self.acento, outline="")
         self.rotulo.configure(text=self.formato(self.valor))
 
     def _arrastar(self, e):
@@ -432,16 +495,38 @@ class Deslizador(tk.Frame):
             self._desenhar()
 
 
-class Botao(tk.Label):
+class Botao(tk.Canvas):
+    """Botão arredondado (desenhado uma vez; só redesenha ao passar o mouse)."""
+
     def __init__(self, pai, texto, comando, acento=None, largura=None):
-        self.cor = acento or CONTROLE
-        self.cor_hover = _clarear(acento, 0.12) if acento else CONTROLE_HOVER
-        super().__init__(pai, text=texto, bg=self.cor, fg="#000000" if acento else TEXTO,
-                         font=UI.fonte(10, "bold" if acento else "normal"), padx=16, pady=6, cursor="hand2",
-                         width=largura)
-        self.bind("<Button-1>", lambda e: comando())
-        self.bind("<Enter>", lambda e: self.configure(bg=self.cor_hover))
-        self.bind("<Leave>", lambda e: self.configure(bg=self.cor))
+        self.acento, self.comando, self._texto, self.largura = acento, comando, texto, largura
+        self.fonte = UI.fonte(10, "bold" if acento else "normal")
+        super().__init__(pai, bg=pai["bg"], highlightthickness=0, cursor="hand2", height=34, width=10)
+        self._desenhar(False)
+        self.bind("<Enter>", lambda e: self._desenhar(True))
+        self.bind("<Leave>", lambda e: self._desenhar(False))
+        self.bind("<Button-1>", lambda e: self.comando())
+
+    def _desenhar(self, hover):
+        w = int(self.largura * 9) if self.largura else tkfont.Font(font=self.fonte).measure(self._texto) + 36
+        super().configure(width=w)
+        self.delete("all")
+        if self.acento:
+            cor = _clarear(self.acento, 0.14) if hover else self.acento
+            ret_arredondado(self, 1, 1, w - 1, 33, 10, fill=cor, outline=cor)
+            frente = "#06121c"
+        else:
+            ret_arredondado(self, 1, 1, w - 1, 33, 10, fill=CONTROLE_HOVER if hover else CONTROLE, outline=BORDA)
+            frente = TEXTO
+        self.create_text(w / 2, 17, text=self._texto, font=self.fonte, fill=frente)
+
+    def configure(self, cnf=None, **kw):
+        if "text" in kw:
+            self._texto = kw.pop("text")
+            self._desenhar(False)
+        if cnf or kw:
+            return super().configure(cnf, **kw)
+    config = configure
 
 
 class Lista(tk.Label):
@@ -450,9 +535,9 @@ class Lista(tk.Label):
     def __init__(self, pai, opcoes, valor, ao_mudar):
         self.opcoes, self.ao_mudar = opcoes, ao_mudar
         nome = dict(opcoes).get(valor, opcoes[0][1])
-        super().__init__(pai, text=f"{nome}    ", bg=CONTROLE, fg=TEXTO, font=UI.fonte(10),
-                         padx=12, pady=6, cursor="hand2", anchor="w", width=22)
-        self.menu = tk.Menu(self, tearoff=0, bg=CARTAO, fg=TEXTO, activebackground="#3d3d3d",
+        super().__init__(pai, text=f"{nome}    ▾", bg=CONTROLE, fg=TEXTO, font=UI.fonte(10),
+                         padx=12, pady=7, cursor="hand2", anchor="w", width=22)
+        self.menu = tk.Menu(self, tearoff=0, bg=CARTAO, fg=TEXTO, activebackground=CONTROLE_HOVER,
                             activeforeground=TEXTO, bd=0, font=UI.fonte(10))
         for chave, rotulo in opcoes:
             self.menu.add_command(label=rotulo, command=lambda k=chave, r=rotulo: self._escolher(k, r))
@@ -461,7 +546,7 @@ class Lista(tk.Label):
         self.bind("<Leave>", lambda e: self.configure(bg=CONTROLE))
 
     def _escolher(self, chave, rotulo):
-        self.configure(text=f"{rotulo}    ")
+        self.configure(text=f"{rotulo}    ▾")
         self.ao_mudar(chave)
 
 
@@ -469,15 +554,15 @@ class Campo(tk.Frame):
     """Caixa de texto com a linha colorida embaixo quando está em foco."""
 
     def __init__(self, pai, valor, ao_salvar, acento, largura=24, oculto=False):
-        super().__init__(pai, bg="#3a3a3a", padx=1, pady=1)
-        miolo = tk.Frame(self, bg="#2d2d2d")
+        super().__init__(pai, bg=BORDA, padx=1, pady=1)
+        miolo = tk.Frame(self, bg=CAMPO)
         miolo.pack(fill="both")
         self.var = tk.StringVar(value=valor)
-        self.e = tk.Entry(miolo, textvariable=self.var, bg="#2d2d2d", fg=TEXTO, insertbackground=TEXTO,
+        self.e = tk.Entry(miolo, textvariable=self.var, bg=CAMPO, fg=TEXTO, insertbackground=TEXTO,
                           relief="flat", bd=0, highlightthickness=0, font=UI.fonte(10), width=largura,
                           show="•" if oculto else "")
         self.e.pack(padx=10, pady=6)
-        self.linha = tk.Frame(miolo, height=2, bg="#2d2d2d")
+        self.linha = tk.Frame(miolo, height=2, bg=CAMPO)
         self.linha.pack(fill="x")
         self.ao_salvar, self.acento, self.ultimo = ao_salvar, acento, valor
         self.e.bind("<FocusIn>", lambda e: self.linha.configure(bg=acento))
@@ -486,7 +571,7 @@ class Campo(tk.Frame):
 
     def _salvar(self, _=None):
         try:
-            self.linha.configure(bg="#2d2d2d")
+            self.linha.configure(bg=CAMPO)
             v = self.var.get().strip()
         except tk.TclError:          # a aba foi trocada e a caixa já não existe
             return
@@ -550,32 +635,69 @@ class Configuracoes:
         self._barra_escura()
 
         # --- barra lateral ---
-        lateral = tk.Frame(top, bg=FUNDO, width=250)
+        lateral = tk.Frame(top, bg=LATERAL, width=250)
         lateral.pack(side="left", fill="y")
         lateral.pack_propagate(False)
-        cab = tk.Frame(lateral, bg=FUNDO)
-        cab.pack(fill="x", padx=16, pady=(18, 14))
-        self.mini = tk.Canvas(cab, width=44, height=44, bg=FUNDO, highlightthickness=0)
+        cab = tk.Frame(lateral, bg=LATERAL)
+        cab.pack(fill="x", padx=16, pady=(20, 18))
+        self.mini = tk.Canvas(cab, width=46, height=46, bg=LATERAL, highlightthickness=0)
         self.mini.pack(side="left")
-        self._desenhar_mini(self.mini, 22, 22, 20)
-        tt = tk.Frame(cab, bg=FUNDO)
+        self._desenhar_mini(self.mini, 23, 23, 21)
+        tt = tk.Frame(cab, bg=LATERAL)
         tt.pack(side="left", padx=10)
-        tk.Label(tt, text=config.NOME_ASSISTENTE, bg=FUNDO, fg=TEXTO, font=UI.fonte(13, "bold")).pack(anchor="w")
-        tk.Label(tt, text="Assistente de voz", bg=FUNDO, fg=TEXTO3, font=UI.fonte(9)).pack(anchor="w")
+        tk.Label(tt, text=config.NOME_ASSISTENTE, bg=LATERAL, fg=TEXTO, font=UI.fonte(14, "bold")).pack(anchor="w")
+        selo = tk.Canvas(tt, height=18, width=10, bg=LATERAL, highlightthickness=0)
+        selo.pack(anchor="w", pady=(2, 0))
+        texto_v = f"v{J.CAMINHOS.VERSAO}"
+        wv = tkfont.Font(font=UI.fonte(8, "bold")).measure(texto_v) + 14
+        selo.configure(width=wv)
+        ret_arredondado(selo, 0, 0, wv - 1, 17, 8, fill=orion_tema.mistura(LATERAL, self.acento, 0.18), outline="")
+        selo.create_text(wv / 2, 9, text=texto_v, fill=self.acento, font=UI.fonte(8, "bold"))
 
         self.paginas = [("geral", "Geral"), ("voz", "Voz"), ("escuta", "Escuta"), ("aparencia", "Aparência"),
                         ("pastas", "Pastas liberadas"), ("chaves", "Chaves de API"), ("sobre", "Sobre")]
+        self.subtitulos = {
+            "geral": "Quem é você, como chamar o Orion e como ele inicia.",
+            "voz": "Como ele fala: voz, velocidade e efeitos sonoros.",
+            "escuta": "Como ele ouve: conversa, palavra de dispensar e microfone.",
+            "aparencia": "Visual, tema e tamanho do Orion na tela.",
+            "pastas": "Pastas onde ele pode procurar, abrir e editar arquivos.",
+            "chaves": "As chaves grátis que deixam o Orion pensar e ouvir.",
+            "sobre": "Versão, código aberto e comandos úteis.",
+        }
         self.itens_nav = {}
         for chave, nome in self.paginas:
             self.itens_nav[chave] = self._item_nav(lateral, chave, nome)
 
+        # rodapé da lateral: status e GitHub
+        rodape = tk.Frame(lateral, bg=LATERAL)
+        rodape.pack(side="bottom", fill="x", padx=16, pady=16)
+        status = tk.Frame(rodape, bg=LATERAL)
+        status.pack(fill="x")
+        self.ponto_status = tk.Canvas(status, width=10, height=10, bg=LATERAL, highlightthickness=0)
+        self.ponto_status.pack(side="left", padx=(2, 8))
+        self.texto_status = tk.Label(status, text="", bg=LATERAL, fg=TEXTO2, font=UI.fonte(9))
+        self.texto_status.pack(side="left")
+        git = tk.Label(rodape, text="  Código no GitHub  ↗", bg=LATERAL, fg=TEXTO3, font=UI.fonte(9), cursor="hand2",
+                       anchor="w")
+        git.pack(fill="x", pady=(8, 0))
+        git.bind("<Button-1>", lambda e: webbrowser.open(J.CAMINHOS.REPOSITORIO))
+        git.bind("<Enter>", lambda e: git.configure(fg=self.acento))
+        git.bind("<Leave>", lambda e: git.configure(fg=TEXTO3))
+        self._atualizar_status()
+
         # --- conteúdo com rolagem ---
         direita = tk.Frame(top, bg=FUNDO)
         direita.pack(side="left", fill="both", expand=True)
-        self.titulo = tk.Label(direita, text="", bg=FUNDO, fg=TEXTO, font=UI.fonte(24, "bold"), anchor="w")
-        self.titulo.pack(fill="x", padx=(10, 30), pady=(22, 12))
+        self.cabecalho = tk.Canvas(direita, height=96, bg=FUNDO, highlightthickness=0)
+        self.cabecalho.pack(fill="x")
+        self._img_cabecalho = self._arte_cabecalho()
+        if self._img_cabecalho:
+            self.cabecalho.create_image(0, 0, anchor="nw", image=self._img_cabecalho)
+        self.titulo = self.cabecalho.create_text(30, 30, text="", anchor="w", fill=TEXTO, font=UI.fonte(22, "bold"))
+        self.subtitulo = self.cabecalho.create_text(31, 64, text="", anchor="w", fill=TEXTO2, font=UI.fonte(10))
         area = tk.Frame(direita, bg=FUNDO)
-        area.pack(fill="both", expand=True)
+        area.pack(fill="both", expand=True, padx=(18, 0))
         self.rolagem = tk.Canvas(area, bg=FUNDO, highlightthickness=0)
         self.rolagem.pack(side="left", fill="both", expand=True)
         self.conteudo = tk.Frame(self.rolagem, bg=FUNDO)
@@ -585,7 +707,7 @@ class Configuracoes:
         top.bind_all("<MouseWheel>", self._rolar)
 
         # --- aviso "Salvo" ---
-        self.aviso = tk.Label(top, text="", bg="#2f2f2f", fg=TEXTO, font=UI.fonte(10), padx=14, pady=8)
+        self.aviso = tk.Label(top, text="", bg=CARTAO_HOVER, fg=TEXTO, font=UI.fonte(10), padx=14, pady=8)
         self.mostrar("geral")
         top.after(150, lambda: (top.lift(), top.focus_force()))
 
@@ -595,9 +717,45 @@ class Configuracoes:
             hwnd = ctypes.windll.user32.GetParent(self.top.winfo_id())
             sim = ctypes.c_int(1)
             ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(sim), 4)      # barra de título escura
-            cor = ctypes.c_int(0x00202020)
+            cor = ctypes.c_int(0x00170e0a)                                                 # BGR do LATERAL
             ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(cor), 4)      # cor da barra (Win 11)
         except Exception:
+            pass
+
+    def _arte_cabecalho(self):
+        """Faixa do topo: brilho suave da cor do tema + estrelinhas (desenhada uma vez com o Pillow)."""
+        try:
+            import random
+            from PIL import Image, ImageDraw, ImageFilter, ImageTk
+            w, h = 1400, 96
+            T = orion_tema.tema()
+            img = Image.new("RGB", (w, h), FUNDO)
+            brilho = Image.new("L", (w, h), 0)
+            d = ImageDraw.Draw(brilho)
+            d.ellipse((w * 0.35, -h * 1.2, w * 0.95, h * 1.6), fill=60)
+            brilho = brilho.filter(ImageFilter.GaussianBlur(60))
+            img = Image.composite(Image.new("RGB", (w, h), T["acento"]), img, brilho)
+            d = ImageDraw.Draw(img)
+            rnd = random.Random(4)
+            for _ in range(90):
+                x, y, k = rnd.uniform(0, w), rnd.uniform(0, h), rnd.random()
+                cor = orion_tema.mistura(FUNDO, T["estrela"], 0.25 + 0.6 * k)
+                r = 0.6 + 1.1 * k ** 3
+                d.ellipse((x - r, y - r, x + r, y + r), fill=cor)
+            d.line((0, h - 1, w, h - 1), fill=BORDA)
+            return ImageTk.PhotoImage(img)
+        except Exception:
+            return None
+
+    def _atualizar_status(self):
+        try:
+            pausado = bool(getattr(self.E, "pausado", False))
+            cor = "#e8b04a" if pausado else "#4ade80"
+            self.ponto_status.delete("all")
+            self.ponto_status.create_oval(1, 1, 9, 9, fill=cor, outline="")
+            self.texto_status.configure(text="Escuta pausada" if pausado else "Ouvindo \"Hey Orion\"")
+            self.top.after(1500, self._atualizar_status)
+        except tk.TclError:
             pass
 
     def _cor_acento(self):
@@ -644,49 +802,55 @@ class Configuracoes:
 
     # ---------- navegação ----------
     def _item_nav(self, pai, chave, nome):
-        f = tk.Frame(pai, bg=FUNDO, cursor="hand2")
-        f.pack(fill="x", padx=8, pady=1)
-        barra = tk.Frame(f, bg=FUNDO, width=3, height=18)
-        barra.pack(side="left", padx=(4, 8))
-        ic = tk.Label(f, text=ICONES[chave], bg=FUNDO, fg=TEXTO, font=UI.icone(13))
-        ic.pack(side="left", padx=(2, 12), pady=8)
-        tx = tk.Label(f, text=nome, bg=FUNDO, fg=TEXTO, font=UI.fonte(10))
+        f = tk.Frame(pai, bg=LATERAL, cursor="hand2")
+        f.pack(fill="x", padx=10, pady=1)
+        barra = tk.Frame(f, bg=LATERAL, width=3, height=20)
+        barra.pack(side="left", padx=(2, 8))
+        ic = tk.Label(f, text=ICONES[chave], bg=LATERAL, fg=TEXTO2, font=UI.icone(13))
+        ic.pack(side="left", padx=(2, 12), pady=9)
+        tx = tk.Label(f, text=nome, bg=LATERAL, fg=TEXTO2, font=UI.fonte(10))
         tx.pack(side="left")
         partes = (f, ic, tx)
 
         def cor(bg):
+            ativo = self.atual == chave
             for w in partes:
                 w.configure(bg=bg)
-            barra.configure(bg=self.acento if self.atual == chave else bg)
+            ic.configure(fg=self.acento if ativo else TEXTO2)
+            tx.configure(fg=TEXTO if ativo else TEXTO2)
+            barra.configure(bg=self.acento if ativo else bg)
 
         for w in partes:
             w.bind("<Button-1>", lambda e: self.mostrar(chave))
-            w.bind("<Enter>", lambda e: cor(NAV_SEL if self.atual == chave else "#292929"))
-            w.bind("<Leave>", lambda e: cor(NAV_SEL if self.atual == chave else FUNDO))
+            w.bind("<Enter>", lambda e: cor(NAV_SEL if self.atual == chave else NAV_HOVER))
+            w.bind("<Leave>", lambda e: cor(NAV_SEL if self.atual == chave else LATERAL))
         return cor
 
     def mostrar(self, chave):
         self.atual = chave
         for k, cor in self.itens_nav.items():
-            cor(NAV_SEL if k == chave else FUNDO)
+            cor(NAV_SEL if k == chave else LATERAL)
         for w in self.conteudo.winfo_children():
             w.destroy()
         self.rolagem.yview_moveto(0)
-        self.titulo.configure(text=dict(self.paginas)[chave])
+        self.cabecalho.itemconfigure(self.titulo, text=dict(self.paginas)[chave])
+        self.cabecalho.itemconfigure(self.subtitulo, text=self.subtitulos.get(chave, ""))
         getattr(self, f"pagina_{chave}")()
 
     # ---------- blocos de página ----------
     def secao(self, texto):
-        tk.Label(self.conteudo, text=texto, bg=FUNDO, fg=TEXTO, font=UI.fonte(10, "bold"),
-                 anchor="w").pack(fill="x", padx=(12, 0), pady=(14, 6))
+        tk.Label(self.conteudo, text=texto.upper(), bg=FUNDO, fg=TEXTO3, font=UI.fonte(8, "bold"),
+                 anchor="w").pack(fill="x", padx=(14, 0), pady=(18, 6))
 
     def linha(self, icone, titulo, descricao, controle_fn):
         """Uma linha de configuração: ícone, título/descrição e o controle à direita."""
         cartao = Cartao(self.conteudo)
         cartao.pack(fill="x", padx=(10, 0), pady=2)
         d = cartao.dentro
-        tk.Label(d, text=ICONES.get(icone, ""), bg=CARTAO, fg=TEXTO, font=UI.icone(16), width=2).pack(
-            side="left", padx=(16, 12), pady=16)
+        selo = tk.Canvas(d, width=36, height=36, bg=CARTAO, highlightthickness=0)
+        selo.pack(side="left", padx=(14, 12), pady=12)
+        ret_arredondado(selo, 0, 0, 35, 35, 10, fill=orion_tema.mistura(CARTAO, self.acento, 0.14), outline="")
+        selo.create_text(18, 18, text=ICONES.get(icone, ""), fill=self.acento, font=UI.icone(14))
         textos = tk.Frame(d, bg=CARTAO)
         textos.pack(side="left", fill="x", expand=True, pady=12)
         tk.Label(textos, text=titulo, bg=CARTAO, fg=TEXTO, font=UI.fonte(10), anchor="w").pack(fill="x")
@@ -773,7 +937,7 @@ class Configuracoes:
         grade.pack(padx=16, pady=16, anchor="w")
         for k, (chave, T) in enumerate(orion_tema.TEMAS.items()):
             sel = chave == config.TEMA
-            caixa = tk.Frame(grade, bg=T["acento"] if sel else "#3a3a3a", padx=2, pady=2, cursor="hand2")
+            caixa = tk.Frame(grade, bg=T["acento"] if sel else BORDA, padx=2, pady=2, cursor="hand2")
             caixa.grid(row=0, column=k, padx=6)
             miolo = tk.Frame(caixa, bg=CARTAO_HOVER)
             miolo.pack()
@@ -863,6 +1027,9 @@ class Configuracoes:
         tk.Label(t, text=f"Versão {J.CAMINHOS.VERSAO}", bg=CARTAO, fg=TEXTO3, font=UI.fonte(9),
                  anchor="w").pack(fill="x", pady=(6, 0))
 
+        self.secao("Código aberto")
+        self.linha("windows", "Repositório no GitHub", J.CAMINHOS.REPOSITORIO.replace("https://", ""),
+                   lambda p: Botao(p, "Abrir", lambda: webbrowser.open(J.CAMINHOS.REPOSITORIO), acento=self.acento).pack())
         self.secao("Ferramentas")
         self.linha("log", "Registro (log)", "Tudo o que ele ouviu, ignorou e fez. Útil para achar problemas.",
                    lambda p: Botao(p, "Abrir log", lambda: os.startfile(str(J.ARQ_LOG))).pack())
