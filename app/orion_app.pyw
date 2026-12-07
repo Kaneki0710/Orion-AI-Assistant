@@ -511,9 +511,26 @@ class App:
             self.c.itemconfigure(item, **kw)
 
     # ---------- janela ----------
-    def _posicionar(self):
+    def _area_util(self):
         area = wintypes.RECT()
         ctypes.windll.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0)
+        return area
+
+    def _conferir_tela(self, t):
+        """Se a resolução ou a barra de tarefas mudou, recentraliza (2x por segundo, só com ele aberto)."""
+        if t - getattr(self, "_ultima_conferida", 0) < 0.5:
+            return
+        self._ultima_conferida = t
+        a = self._area_util()
+        agora = (a.left, a.top, a.right, a.bottom)
+        if agora != getattr(self, "_area_vista", agora):
+            J.log(f"tela mudou para {agora}: reposicionando")
+            self._posicionar()
+        self._area_vista = agora
+
+    def _posicionar(self):
+        area = self._area_util()
+        self._area_vista = (area.left, area.top, area.right, area.bottom)
         self.base_x = (area.left + area.right) // 2 - self.W // 2
         if self.central:     # orb no meio da tela (a legenda fica embaixo dele)
             self.base_y = (area.top + area.bottom) // 2 - int(self.cy)
@@ -626,6 +643,7 @@ class App:
             self.t_saida = None
         elif self.t_saida is None:
             self.t_saida = t
+        self._conferir_tela(t)
 
         # --- entrada: sobe da barra de tarefas com um quique ---
         p_in = min(1.0, (t - self.t_entrada) / ENTRADA)

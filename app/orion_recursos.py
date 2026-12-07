@@ -478,6 +478,275 @@ def o_que_esta_pesando():
 
 
 # ============================================================
+#  AJUSTES RÁPIDOS DO WINDOWS (sem pedir confirmação)
+# ============================================================
+_FOCO_IDS = {"desligado": "Microsoft.QuietHoursProfile.Unrestricted_Button",
+             "prioridade": "Microsoft.QuietHoursProfile.PriorityOnly_Button",
+             "alarmes": "Microsoft.QuietHoursProfile.AlarmsOnly_Button"}
+
+
+def assistente_de_foco(modo="alarmes"):
+    """Muda o Assistente de Foco clicando no botão certo da página (pela automação do Windows) e fecha a página."""
+    m = _J()._normalizar(modo or "")
+    if any(p in m for p in ("deslig", "desativ", "off", "nenhum", "tira")):
+        chave = "desligado"
+    elif "prior" in m:
+        chave = "prioridade"
+    else:
+        chave = "alarmes"
+    script = r"""
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$A = [Windows.Automation.AutomationElement]
+Start-Process 'ms-settings:quiethours'
+$janela = $null; $botao = $null
+for ($i = 0; $i -lt 40 -and -not $botao; $i++) {
+  Start-Sleep -Milliseconds 250
+  $cond = New-Object Windows.Automation.PropertyCondition($A::ClassNameProperty, 'ApplicationFrameWindow')
+  foreach ($w in $A::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $cond)) {
+    if ($w.Current.Name -match 'Configura|Settings|Defini') {
+      $janela = $w
+      $c2 = New-Object Windows.Automation.PropertyCondition($A::AutomationIdProperty, '__ID__')
+      $botao = $w.FindFirst([Windows.Automation.TreeScope]::Descendants, $c2)
+      if ($botao) { break }
+    }
+  }
+}
+if (-not $botao) { 'NAO_ACHEI'; exit }
+$ok = $false
+foreach ($p in @([Windows.Automation.SelectionItemPattern]::Pattern, [Windows.Automation.InvokePattern]::Pattern,
+                  [Windows.Automation.TogglePattern]::Pattern)) {
+  $o = $null
+  if ($botao.TryGetCurrentPattern($p, [ref]$o)) {
+    if ($o -is [Windows.Automation.SelectionItemPattern]) { $o.Select() }
+    elseif ($o -is [Windows.Automation.InvokePattern]) { $o.Invoke() }
+    else { $o.Toggle() }
+    $ok = $true; break
+  }
+}
+Start-Sleep -Milliseconds 500
+$wp = $null
+if ($janela.TryGetCurrentPattern([Windows.Automation.WindowPattern]::Pattern, [ref]$wp)) { $wp.Close() }
+if ($ok) { 'OK' } else { 'SEM_CLIQUE' }
+""".replace("__ID__", _FOCO_IDS[chave])
+    try:
+        saida = _powershell(script, timeout=30)
+    except Exception as e:
+        saida = f"erro {e}"
+    _J().log(f"assistente de foco -> {chave}: {saida[-60:]}")
+    if saida.strip().endswith("OK"):
+        return {"desligado": "Assistente de foco desligado.",
+                "prioridade": "Assistente de foco ligado: só prioridade.",
+                "alarmes": "Assistente de foco ligado: só alarmes."}[chave]
+    subprocess.Popen(["cmd", "/c", "start", "", "ms-settings:quiethours"], creationflags=SEM_JANELA)
+    return ("Não consegui clicar sozinho (no Windows 11 ele virou 'Não incomodar'). Abri a página do "
+            f"Assistente de foco: é só escolher '{chave}'.")
+
+
+# ---- brilho: monitor de PC (DDC/CI) ou notebook (WMI)
+def _monitores_fisicos():
+    from ctypes import wintypes
+
+    class PHYSICAL_MONITOR(ctypes.Structure):
+        _fields_ = [("handle", wintypes.HANDLE), ("descricao", ctypes.c_wchar * 128)]
+    dx = ctypes.WinDLL("dxva2")
+    u = ctypes.WinDLL("user32")
+    hmons = []
+    PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+    u.EnumDisplayMonitors(None, None, PROC(lambda h, dc, r, l: hmons.append(h) or True), 0)
+    fisicos = []
+    for h in hmons:
+        n = wintypes.DWORD()
+        if dx.GetNumberOfPhysicalMonitorsFromHMONITOR(wintypes.HMONITOR(h), ctypes.byref(n)) and n.value:
+            arr = (PHYSICAL_MONITOR * n.value)()
+            if dx.GetPhysicalMonitorsFromHMONITOR(wintypes.HMONITOR(h), n.value, arr):
+                fisicos.append((dx, arr, n.value))
+    return fisicos
+
+
+def brilho(nivel="50"):
+    """nivel: 0-100, ou 'mais' / 'menos'."""
+    from ctypes import wintypes
+    t = _J()._normalizar(str(nivel))
+    num = re.search(r"\d+", t)
+    relativo = 0 if num else (15 if re.search(r"mais|aument|sobe|\+", t) else -15)
+    alvo = max(0, min(100, int(num.group()))) if num else None
+    mudou = 0
+    try:
+        for dx, arr, n in _monitores_fisicos():
+            for i in range(n):
+                h = arr[i].handle
+                mn, atual, mx = wintypes.DWORD(), wintypes.DWORD(), wintypes.DWORD()
+                if dx.GetMonitorBrightness(h, ctypes.byref(mn), ctypes.byref(atual), ctypes.byref(mx)):
+                    faixa = max(1, mx.value - mn.value)
+                    pct = alvo if alvo is not None else (atual.value - mn.value) * 100 / faixa + relativo
+                    pct = max(0, min(100, pct))
+                    if dx.SetMonitorBrightness(h, wintypes.DWORD(int(mn.value + faixa * pct / 100))):
+                        mudou += 1
+                        alvo_final = round(pct)
+            dx.DestroyPhysicalMonitors(n, arr)
+    except Exception as e:
+        _J().log(f"brilho DDC: {e!r}")
+    if mudou:
+        return f"Brilho em {alvo_final}%."
+    # notebook
+    pct = alvo if alvo is not None else None
+    if pct is None:
+        atual = _powershell("(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness).CurrentBrightness")
+        try:
+            pct = max(0, min(100, int(atual.split()[0]) + relativo))
+        except (ValueError, IndexError):
+            pct = None
+    if pct is not None:
+        r = _powershell(f"(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods) | "
+                        f"Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{{Timeout=1; Brightness={pct}}} | "
+                        "Out-Null; 'OK'")
+        if r.endswith("OK"):
+            return f"Brilho em {pct}%."
+    return ("Seu monitor não deixa mudar o brilho pelo PC (falta o DDC/CI ligado no menu do monitor). "
+            "Dá para mudar pelos botões dele.")
+
+
+def bluetooth(ligar=True):
+    estado = "On" if ligar else "Off"
+    script = r"""
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and
+  $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+function Esperar($t, $tipo) { $n = $asTask.MakeGenericMethod($tipo).Invoke($null, @($t)); $n.Wait(-1) | Out-Null; $n.Result }
+[Windows.Devices.Radios.Radio, Windows.System.Devices, ContentType = WindowsRuntime] | Out-Null
+[Windows.Devices.Radios.RadioAccessStatus, Windows.System.Devices, ContentType = WindowsRuntime] | Out-Null
+Esperar ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows.Devices.Radios.RadioAccessStatus]) | Out-Null
+$radios = Esperar ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]])
+$bt = $radios | Where-Object { $_.Kind -eq 'Bluetooth' }
+if (-not $bt) { 'SEM_BT'; exit }
+[Windows.Devices.Radios.RadioState, Windows.System.Devices, ContentType = WindowsRuntime] | Out-Null
+foreach ($b in $bt) { $r = Esperar ($b.SetStateAsync('__ESTADO__')) ([Windows.Devices.Radios.RadioAccessStatus]) }
+"$r"
+""".replace("__ESTADO__", estado)
+    saida = _powershell(script, timeout=30)
+    if "SEM_BT" in saida:
+        return "Não achei Bluetooth nesse PC."
+    if saida.strip().endswith("Allowed"):
+        return "Bluetooth ligado." if ligar else "Bluetooth desligado."
+    _J().log(f"bluetooth: {saida[-120:]}")
+    return "O Windows não deixou mudar o Bluetooth agora. Posso abrir a página do Bluetooth."
+
+
+def _explorer(nome, valor):
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+                        0, winreg.KEY_SET_VALUE) as k:
+        winreg.SetValueEx(k, nome, 0, winreg.REG_DWORD, valor)
+    ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)          # avisa o Explorer
+
+
+def extensoes_de_arquivo(mostrar=True):
+    _explorer("HideFileExt", 0 if mostrar else 1)
+    return ("Pronto, extensões " + ("aparecendo" if mostrar else "escondidas") +
+            ". Nas pastas já abertas, aperte F5 para atualizar.")
+
+
+def arquivos_ocultos(mostrar=True):
+    _explorer("Hidden", 1 if mostrar else 2)
+    return ("Pronto, arquivos ocultos " + ("aparecendo" if mostrar else "escondidos") +
+            ". Nas pastas já abertas, aperte F5 para atualizar.")
+
+
+def modo_de_jogo(ligar=True):
+    import winreg
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\GameBar") as k:
+        winreg.SetValueEx(k, "AutoGameModeEnabled", 0, winreg.REG_DWORD, 1 if ligar else 0)
+    return "Modo de jogo ligado." if ligar else "Modo de jogo desligado."
+
+
+def velocidade_do_mouse(nivel="10"):
+    """1 a 20 (o padrão do Windows é 10), ou 'mais'/'menos'."""
+    t = _J()._normalizar(str(nivel))
+    atual = ctypes.c_int()
+    ctypes.windll.user32.SystemParametersInfoW(0x70, 0, ctypes.byref(atual), 0)
+    num = re.search(r"\d+", t)
+    novo = int(num.group()) if num else atual.value + (3 if re.search(r"mais|aument|rapid", t) else -3)
+    novo = max(1, min(20, novo))
+    ctypes.windll.user32.SystemParametersInfoW(0x71, 0, ctypes.c_void_p(novo), 0x1 | 0x2)
+    return f"Velocidade do mouse em {novo} de 20 (o normal é 10)."
+
+
+def tempo_de_tela(minutos=10, o_que="tela"):
+    """Depois de quantos minutos parado a tela desliga (ou o PC suspende). 0 = nunca."""
+    num = re.search(r"\d+", str(minutos))
+    m = int(num.group()) if num else (0 if "nunca" in _J()._normalizar(str(minutos)) else 10)
+    qual = "standby" if "susp" in _J()._normalizar(o_que) or "dorm" in _J()._normalizar(o_que) else "monitor"
+    for fonte in ("ac", "dc"):
+        subprocess.run(["powercfg", "/change", f"{qual}-timeout-{fonte}", str(m)], capture_output=True,
+                       creationflags=SEM_JANELA)
+    if not m:
+        return "Pronto, o PC não vai mais suspender sozinho." if qual == "standby" else "Pronto, a tela não vai mais desligar sozinha."
+    coisa = "o PC suspende" if qual == "standby" else "a tela desliga"
+    return f"Pronto, {coisa} depois de {m} minutos parado."
+
+
+def bloquear_pc():
+    ctypes.windll.user32.LockWorkStation()
+    return "PC bloqueado."
+
+
+AJUSTES = {"foco": assistente_de_foco, "brilho": brilho, "bluetooth": bluetooth, "extensoes": extensoes_de_arquivo,
+           "arquivos_ocultos": arquivos_ocultos, "modo_de_jogo": modo_de_jogo, "mouse": velocidade_do_mouse,
+           "tela_desliga": lambda v: tempo_de_tela(v, "tela"), "pc_suspende": lambda v: tempo_de_tela(v, "suspender"),
+           "bloquear": lambda v="": bloquear_pc()}
+_LIGA = ("bluetooth", "extensoes", "arquivos_ocultos", "modo_de_jogo")
+
+
+def ajustar_windows(ajuste, valor=""):
+    if ajuste not in AJUSTES:
+        return f"Ajuste desconhecido. Opções: {', '.join(AJUSTES)}."
+    v = str(valor)
+    if ajuste in _LIGA:
+        n = _J()._normalizar(v).strip()
+        v = bool(re.search(r"mostr|exib|lig|ativ|true|sim|on\b|^1$", n) or not n) and \
+            not re.search(r"deslig|desativ|false|\bnao\b|off|escond|^0$", n)
+    try:
+        return AJUSTES[ajuste](v)
+    except Exception as e:
+        _J().log(f"ajuste {ajuste}: {e!r}")
+        return f"Não consegui fazer esse ajuste ({e})."
+
+
+def _ajuste_local(t):
+    """Frases comuns de ajustes, sem IA. t já vem normalizado."""
+    liga = r"(liga|ligar|ativa|ativar|coloca|colocar|poe|bota|acende|habilita)"
+    desl = r"(desliga|desligar|desativa|desativar|tira|tirar|apaga|desabilita)"
+    foco = r"(o )?(assistente de foco|modo foco|foco|nao perturbe|modo nao perturbe|nao incomodar)"
+    if re.fullmatch(rf"{desl} {foco}", t):
+        return assistente_de_foco("desligado")
+    m = re.fullmatch(rf"{liga} {foco}( (so|somente|apenas|com|em|no|modo)?( (os|as|o|a))? ?(alarmes?|prioridades?))?", t)
+    if m:
+        return assistente_de_foco("prioridade" if m.group(0).find("prior") >= 0 else "alarmes")
+    m = re.fullmatch(r"(coloca |deixa |muda |poe )?(o )?brilho (em|para|pra|no|a) (\d{1,3})( por cento|%)?", t)
+    if m:
+        return brilho(m.group(4))
+    if re.fullmatch(r"(aumenta|sobe|mais) (o )?brilho|brilho (mais alto|maior)", t):
+        return brilho("mais")
+    if re.fullmatch(r"(diminui|abaixa|baixa|menos) (o )?brilho|brilho (mais baixo|menor)", t):
+        return brilho("menos")
+    m = re.fullmatch(rf"({liga}|{desl}) (o )?bluetooth", t)
+    if m:
+        return bluetooth(not re.match(desl, m.group(1)))
+    if re.fullmatch(r"(bloqueia|bloquear|trava|travar) (o )?(pc|computador|tela)", t):
+        return bloquear_pc()
+    m = re.fullmatch(r"(mostra|mostrar|exibe|exibir|esconde|esconder|oculta|ocultar) (as )?extens(oes|ao)( dos arquivos)?", t)
+    if m:
+        return extensoes_de_arquivo(m.group(1).startswith(("mostr", "exib")))
+    m = re.fullmatch(r"(mostra|mostrar|exibe|exibir|esconde|esconder) (os )?arquivos (ocultos|escondidos)", t)
+    if m:
+        return arquivos_ocultos(m.group(1).startswith(("mostr", "exib")))
+    m = re.fullmatch(rf"({liga}|{desl}) (o )?modo (de )?jogo", t)
+    if m:
+        return modo_de_jogo(not re.match(desl, m.group(1)))
+    return None
+
+
+# ============================================================
 #  REGISTRO NO JARVIS
 # ============================================================
 FUNCOES = {
@@ -488,6 +757,7 @@ FUNCOES = {
     "clima": clima, "definir_cidade": definir_cidade, "noticias": noticias,
     "iniciar_ditado": iniciar_ditado,
     "status_pc": status_pc, "o_que_esta_pesando": o_que_esta_pesando,
+    "ajustar_windows": ajustar_windows,
 }
 
 FERRAMENTAS = [
@@ -512,6 +782,13 @@ FERRAMENTAS = [
     _f("iniciar_ditado", "Liga o modo ditado: tudo que o usuário falar é digitado onde o cursor estiver, até 'pronto'.", {}, []),
     _f("status_pc", "Uso de processador, memória, placa de vídeo e espaço em disco agora.", {}, []),
     _f("o_que_esta_pesando", "Os programas que mais estão usando processador e memória agora.", {}, []),
+    _f("ajustar_windows", "Faz na hora um ajuste do Windows (sem abrir nada): foco = Assistente de foco "
+       "(valor: alarmes, prioridade ou desligado); brilho (0-100, mais, menos); bluetooth (ligar/desligar); "
+       "extensoes e arquivos_ocultos (mostrar/esconder); modo_de_jogo (ligar/desligar); mouse (velocidade 1-20, "
+       "mais, menos); tela_desliga e pc_suspende (minutos parado, 0 = nunca); bloquear.",
+       {"ajuste": {"type": "string", "enum": ["foco", "brilho", "bluetooth", "extensoes", "arquivos_ocultos",
+                                               "modo_de_jogo", "mouse", "tela_desliga", "pc_suspende", "bloquear"]},
+        "valor": {"type": "string"}}, ["ajuste"]),
 ]
 
 GRUPOS = {
@@ -525,14 +802,19 @@ GRUPOS = {
               ["clima", "definir_cidade"]),
     "noticias": (r"noticia|novidade|aconteceu|manchete", ["noticias"]),
     "ditado": (r"ditad|escreve o que|digita o que|vou falar e (voce|vc) (escreve|digita)", ["iniciar_ditado"]),
+    "ajustes": (r"foco|perturb|incomodar|notifica|brilho|bluetooth|extens|ocult|modo (de )?jogo|mouse|cursor|"
+                r"bloque|trava (o )?(pc|computador|tela)|desliga a tela|tela deslig|suspend|dormir|hibern|"
+                r"configura", ["ajustar_windows"]),
     "status": (r"como (ta|esta) (o )?(meu )?(pc|computador)|status|cpu|processador|memoria|\bram\b|gpu|placa de video|"
                r"lento|travando|pesad|disco|espaco", ["status_pc", "o_que_esta_pesando"]),
 }
 
 SIMPLES = {"criar_lembrete", "cancelar_lembrete", "rodar_rotina", "ver_tela", "copiar_texto", "clima",
-           "definir_cidade", "iniciar_ditado", "status_pc"}
+           "definir_cidade", "iniciar_ditado", "status_pc", "ajustar_windows"}
 
-REGRAS = ("Lembretes/timers: use criar_lembrete (em_minutos ou horario). "
+REGRAS = ("Assistente de foco, brilho, bluetooth, extensões, arquivos ocultos, modo de jogo, mouse, tempo de tela e "
+          "bloquear o PC: use ajustar_windows e FAÇA (não abra a página). "
+          "Lembretes/timers: use criar_lembrete (em_minutos ou horario). "
           "Texto copiado: leia com ler_area_de_transferencia; se pedirem para traduzir/resumir/corrigir, faça e copie o "
           "resultado com copiar_texto, dizendo só que copiou. "
           "Notícias: resuma 3 manchetes em uma frase cada.")
@@ -540,6 +822,9 @@ REGRAS = ("Lembretes/timers: use criar_lembrete (em_minutos ou horario). "
 
 def comando_local(t):
     """Atalhos sem IA. t já vem normalizado."""
+    ajuste = _ajuste_local(t)
+    if ajuste:
+        return ajuste
     if re.fullmatch(r"(modo|rotina( de)?) estudo|hora de estudar|vamos estudar|bora estudar", t):
         return rodar_rotina("estudo")
     if re.fullmatch(r"(como (ta|esta) (o )?meu (pc|computador)|status do (pc|computador))", t):

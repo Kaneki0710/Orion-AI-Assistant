@@ -246,7 +246,7 @@ Memória do usuário:
 Regras: fatos pessoais duradouros ou "lembra que" -> salvar_memoria. Programa já aberto -> focar janela. Só feche janelas/abra .exe se ele pedir claro (exe: confirme antes). Leia antes de editar. Nunca apague arquivos. Não fale caminhos inteiros.
 Se perguntarem de erros/log: existe o arquivo orion_log.txt na pasta do programa com tudo que você ouviu e fez.
 {RECURSOS.REGRAS}
-Configurações do PC: pode mudar tema, papel de parede e abrir páginas de configuração. Resolução/Hz e plano de energia pedem confirmação (fale a pergunta que a ferramenta devolver). NÃO pode mexer em firewall, antivírus, contas, drivers, registro ou segurança: ofereça abrir_configuracao da página certa.
+Configurações do PC: se existe ferramenta que FAZ a mudança (tema, luz noturna, transparência, papel de parede, resolução, energia), use ela e faça; abrir_configuracao é só para o que não tem ferramenta. Resolução/Hz e plano de energia pedem confirmação (fale a pergunta que a ferramenta devolver). NÃO pode mexer em firewall, antivírus, contas, drivers, registro ou segurança: ofereça abrir_configuracao da página certa.
 Desligar/reiniciar/suspender o PC: use desligar_pc, fale a pergunta que ela devolver e só confirme se ele disser sim na mensagem seguinte.
 Faça TODAS as ações que o usuário pediu na frase (ex: "passa pro monitor principal e maximiza" = mover_janela_monitor + controlar_janela maximizar).
 Código: escreva arquivos completos; para testar use executar_codigo e, se der erro, corrija e rode de novo (no máximo 2 vezes). Programa com input/Scanner: rode com janela=true. Rode exatamente o arquivo que você acabou de criar/alterar. Na voz só resuma o que fez, NUNCA leia código.
@@ -681,14 +681,63 @@ def desligar_pc(acao="desligar", confirmado=False):
 # Pedem confirmação: resolução/frequência do monitor (volta sozinha em 15 s), plano de energia.
 # Bloqueadas: firewall, antivírus, contas, drivers, segurança -> só abre a página para o usuário.
 
-def _confirmar(chave, pergunta, confirmado):
-    """Devolve None se pode fazer; senão a mensagem pedindo para a IA perguntar ao usuário."""
+def _confirmar(chave, pergunta, confirmado, executar=None):
+    """Devolve None se pode fazer; senão a mensagem pedindo para a IA perguntar ao usuário.
+
+    executar: função que faz a ação já confirmada. Com ela, um "sim"/"pode" na fala seguinte
+    é resolvido aqui mesmo (sem IA), o que é mais rápido e não falha.
+    """
     if confirmado and PENDENTE_CFG.get("chave") == chave and PENDENTE_CFG.get("turno", TURNO) < TURNO:
         PENDENTE_CFG.clear()
         return None
     PENDENTE_CFG.clear()
-    PENDENTE_CFG.update(chave=chave, turno=TURNO)
+    PENDENTE_CFG.update(chave=chave, turno=TURNO, executar=executar, quando=time.time())
     return f"AINDA NÃO FEITO. Pergunte ao usuário exatamente: '{pergunta}' e espere ele responder."
+
+
+# respostas curtas de sim / não (para confirmações)
+SIM = (r"(sim|pode|pode sim|pode ser|pode mudar|pode fazer|pode ir|pode mandar|pode desligar|pode reiniciar|"
+       r"manda|manda ver|confirmo|confirma|confirmado|claro|claro que sim|isso|isso mesmo|ok|okay|beleza|blz|bora|"
+       r"vai|vai la|faz|faca|faz isso|quero|com certeza|tenho certeza|certeza|positivo|uhum|aham|sim senhor|"
+       r"mantem|mantenha|manter|ficou bom|ficou otimo|ta bom|esta bom|deixa assim|gostei|perfeito|pode deixar)"
+       r"( sim| pode| ai| assim| mesmo| por favor| obrigado| valeu)*")
+NAO = (r"(nao|nao quero|nao precisa|melhor nao|cancela|cancelar|deixa|deixa pra la|esquece|negativo|para|"
+       r"volta|voltar|desfaz|desfazer|nao gostei|ficou ruim|ficou feio)( nao| obrigado| valeu| a| pra| para| anterior|"
+       r" resolucao| como estava| isso)*")
+
+
+def esperando_resposta():
+    """True quando ele fez uma pergunta de sim/não e está esperando a resposta."""
+    return bool(PENDENTE_PC or PENDENTE_CFG or REVERTER or PENDENTE)
+
+
+def _resposta_confirmacao(t):
+    """Resolve 'sim'/'não' de confirmações pendentes sem IA. t vem normalizado."""
+    sim, nao = re.fullmatch(SIM, t), re.fullmatch(NAO, t)
+    if not (sim or nao):
+        return None
+    if REVERTER:                                       # resolução nova esperando "mantém"
+        return manter_resolucao() if sim else _reverter_resolucao(automatico=False)
+    if PENDENTE_CFG:
+        if time.time() - PENDENTE_CFG.get("quando", 0) > 90:
+            PENDENTE_CFG.clear()
+            return None
+        executar = PENDENTE_CFG.get("executar")
+        if nao:
+            PENDENTE_CFG.clear()
+            return "Ok, não mudei nada."
+        if executar:
+            PENDENTE_CFG.clear()
+            log("configuração confirmada pelo usuário (sem IA)")
+            return executar()
+    if PENDENTE_PC:
+        acao = PENDENTE_PC.get("acao")
+        if nao:
+            PENDENTE_PC.clear()
+            return "Ok, não vou desligar nada."
+        PENDENTE_PC["turno"] = -1                      # esta fala é a confirmação (já é a fala seguinte)
+        return desligar_pc(acao, confirmado=True)
+    return None
 
 
 def _devmode():
@@ -853,21 +902,37 @@ def mudar_resolucao(largura, altura, frequencia=0, monitor="principal", confirma
     qual = "principal" if principal else modelo
     pergunta = (f"Mudo o monitor {qual} para {w}x{h} a {hz} Hz? Se a tela ficar estranha, é só não confirmar "
                 f"que eu volto sozinho em 15 segundos.")
-    msg = _confirmar(f"res:{nome}:{w}x{h}@{hz}", pergunta, confirmado)
+    msg = _confirmar(f"res:{nome}:{w}x{h}@{hz}", pergunta, confirmado,
+                     executar=lambda: _trocar_resolucao(nome, atual, w, h, hz))
     if msg:
         return msg
+    return _trocar_resolucao(nome, atual, w, h, hz)
+
+
+ESPERA_MANTER = 15      # segundos para dizer "mantém", contados DEPOIS que ele termina de falar
+
+
+def _armar_reversao(segundos):
+    t = REVERTER.get("timer")
+    if t:
+        t.cancel()
+    novo = threading.Timer(segundos, _reverter_resolucao)
+    novo.daemon = True
+    REVERTER["timer"] = novo
+    novo.start()
+
+
+def _trocar_resolucao(nome, atual, w, h, hz):
     if REVERTER:
         _reverter_resolucao(automatico=False)
     r = _aplicar_modo(nome, w, h, hz)
     if r != 0:
         return f"O Windows recusou a mudança (código {r})."
-    timer = threading.Timer(15, _reverter_resolucao)
-    timer.daemon = True
-    REVERTER.update(tela=nome, antes=atual, timer=timer)
-    timer.start()
+    REVERTER.update(tela=nome, antes=atual, armar=True)
+    _armar_reversao(ESPERA_MANTER + 30)     # segurança: se ele não chegar a falar, ainda volta sozinho
     log(f"resolução {atual} -> {w}x{h}@{hz} no {nome} (esperando confirmação)")
     return (f"Mudei para {w}x{h} a {hz} Hz. Se ficou bom, diga: mantém. "
-            f"Se não disser nada em 15 segundos, eu volto para a anterior.")
+            f"Se não disser nada em {ESPERA_MANTER} segundos, eu volto para a anterior.")
 
 
 def tema_do_windows(modo="escuro"):
@@ -880,6 +945,62 @@ def tema_do_windows(modo="escuro"):
         winreg.SetValueEx(k, "SystemUsesLightTheme", 0, winreg.REG_DWORD, claro)
     ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, "ImmersiveColorSet", 0x2, 3000, None)
     return "Tema claro ligado." if claro else "Tema escuro ligado."
+
+
+_CHAVE_LUZ = "\\".join([
+    r"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current",
+    "default$windows.data.bluelightreduction.bluelightreductionstate",
+    "windows.data.bluelightreduction.bluelightreductionstate"])
+
+
+def luz_noturna(ligar=True):
+    """Liga/desliga a Luz noturna do Windows na hora (mesmo valor que o botão das Configurações muda)."""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _CHAVE_LUZ, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
+            dados = bytearray(winreg.QueryValueEx(k, "Data")[0])
+            ligada = len(dados) > 18 and dados[18] == 0x15
+            if bool(ligar) == ligada:
+                return "A luz noturna já está ligada." if ligada else "A luz noturna já está desligada."
+            if len(dados) not in (41, 43) or dados[18] not in (0x13, 0x15):
+                raise ValueError(f"formato desconhecido ({len(dados)} bytes)")
+            if ligada:                                    # desligar: tira 2 bytes
+                novo = bytearray(41)
+                novo[0:22] = dados[0:22]
+                novo[23:41] = dados[25:43]
+                novo[18] = 0x13
+            else:                                         # ligar: põe 2 bytes
+                novo = bytearray(43)
+                novo[0:22] = dados[0:22]
+                novo[25:43] = dados[23:41]
+                novo[18] = 0x15
+                novo[23], novo[24] = 0x10, 0x00
+            for i in range(10, 15):                       # contador de mudança (o Windows só aplica se mudar)
+                if novo[i] != 0xFF:
+                    novo[i] += 1
+                    break
+            winreg.SetValueEx(k, "Data", 0, winreg.REG_BINARY, bytes(novo))
+    except FileNotFoundError:
+        abrir_configuracao("luz noturna")
+        return ("Seu Windows ainda não criou a configuração da luz noturna. Abri a página: ative uma vez por lá "
+                "e depois eu consigo ligar e desligar sozinho.")
+    except Exception as e:
+        log(f"luz noturna: {e!r}")
+        abrir_configuracao("luz noturna")
+        return "Não consegui mudar direto, então abri a página da luz noturna para você."
+    log(f"luz noturna {'ligada' if ligar else 'desligada'}")
+    return "Luz noturna ligada." if ligar else "Luz noturna desligada."
+
+
+def transparencia(ligar=True):
+    """Efeitos de transparência do Windows (barra de tarefas, menus)."""
+    import ctypes
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                        r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", 0, winreg.KEY_SET_VALUE) as k:
+        winreg.SetValueEx(k, "EnableTransparency", 0, winreg.REG_DWORD, 1 if ligar else 0)
+    ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, "ImmersiveColorSet", 0x2, 3000, None)
+    return "Transparência ligada." if ligar else "Transparência desligada."
 
 
 PAGINAS_CONFIG = {
@@ -940,12 +1061,17 @@ PLANOS = {"economia": "a1841308-3541-4fab-bc81-f71556f20b4a", "equilibrado": "38
 
 
 def plano_de_energia(modo="equilibrado", confirmado=False):
-    import subprocess as sp
     m = _normalizar(modo)
     chave = "desempenho" if ("desemp" in m or "alto" in m or "max" in m) else ("economia" if "econ" in m else "equilibrado")
-    msg = _confirmar(f"energia:{chave}", f"Mudo o plano de energia para {chave}?", confirmado)
+    msg = _confirmar(f"energia:{chave}", f"Mudo o plano de energia para {chave}?", confirmado,
+                     executar=lambda: _aplicar_plano(chave))
     if msg:
         return msg
+    return _aplicar_plano(chave)
+
+
+def _aplicar_plano(chave):
+    import subprocess as sp
     r = sp.run(["powercfg", "/setactive", PLANOS[chave]], capture_output=True,
                creationflags=getattr(sp, "CREATE_NO_WINDOW", 0))
     if r.returncode != 0:
@@ -1472,6 +1598,7 @@ FUNCOES = {
     "manter_resolucao": manter_resolucao,
     "desfazer_resolucao": lambda: _reverter_resolucao(automatico=False),
     "tema_do_windows": tema_do_windows,
+    "luz_noturna": luz_noturna, "transparencia": transparencia,
     "abrir_configuracao": abrir_configuracao,
     "papel_de_parede": papel_de_parede,
     "plano_de_energia": plano_de_energia,
@@ -1531,6 +1658,10 @@ FERRAMENTAS = [
     _f("desfazer_resolucao", "Volta agora para a resolução anterior.", {}, []),
     _f("tema_do_windows", "Liga o tema escuro ou claro do Windows.",
        {"modo": {"type": "string", "enum": ["escuro", "claro"]}}, ["modo"]),
+    _f("luz_noturna", "Liga ou desliga a Luz noturna do Windows (tela mais amarelada). Faz na hora, sem abrir nada.",
+       {"ligar": {"type": "boolean"}}, ["ligar"]),
+    _f("transparencia", "Liga ou desliga os efeitos de transparência do Windows.",
+       {"ligar": {"type": "boolean"}}, ["ligar"]),
     _f("abrir_configuracao", "Abre uma página das Configurações do Windows (bluetooth, wifi, som, tela, energia, "
        "atualizacoes, aplicativos, inicializacao, mouse, notificacoes, privacidade, seguranca, firewall...). "
        "Use também para coisas que você não pode mudar sozinho.",
@@ -1610,9 +1741,11 @@ GRUPOS = {
                  ["procurar_arquivo", "listar_pasta", "abrir_arquivo", "ler_arquivo", "escrever_arquivo", "editar_arquivo"]),
     "sistema": (r"deslig|reinici|suspend|hibern|desligamento|computador|\bpc\b|maquina|resolu|monitor|\btela|"
                 r"\bhz\b|hertz|frequen|tema|escuro|claro|configura|bluetooth|wi.?fi|energia|desempenho|economia|"
-                r"papel de parede|wallpaper|plano de fundo|\d{3,4} ?(x|por) ?\d{3,4}|mantem|mantenha|desfaz",
+                r"papel de parede|wallpaper|plano de fundo|\d{3,4} ?(x|por) ?\d{3,4}|mantem|mantenha|desfaz|"
+                r"luz noturna|noturn|luz azul|transparen",
                 ["desligar_pc", "listar_monitores", "listar_resolucoes", "mudar_resolucao", "manter_resolucao",
-                 "desfazer_resolucao", "tema_do_windows", "abrir_configuracao", "papel_de_parede", "plano_de_energia"]),
+                 "desfazer_resolucao", "tema_do_windows", "luz_noturna", "transparencia", "abrir_configuracao",
+                 "papel_de_parede", "plano_de_energia"]),
     "pastas": (r"liber|adicion|pasta|remov|permiss|acesso|pode mexer",
                ["adicionar_pasta", "remover_pasta", "listar_pastas_liberadas", "procurar_pasta_no_pc"]),
     "scripts": (r"script|rod|execut|bloquei", ["rodar_script"]),
@@ -1623,7 +1756,7 @@ GRUPOS = {
 }
 GRUPOS_ANTERIORES = set()
 # ações que não precisam da IA falar depois: a resposta é montada aqui (economiza metade)
-SIMPLES = {"manter_resolucao", "desfazer_resolucao", "tema_do_windows", "abrir_configuracao",
+SIMPLES = {"manter_resolucao", "desfazer_resolucao", "tema_do_windows", "luz_noturna", "transparencia", "abrir_configuracao",
            "papel_de_parede", "plano_de_energia", "desligar_pc", "mover_janela_monitor", "abrir_no_vscode", "criar_pasta", "abrir_arquivo", "abrir_programa", "abrir_site", "pesquisar_web", "controlar_volume", "atalho",
            "controlar_janela", "salvar_memoria", "esquecer_memoria", "rodar_script", "digitar_texto"}
 FALHAS = ("não ", "Não ", "Erro", "inválid", "desconhecido", "só funciona", "PERGUNTE", "AINDA NÃO", "Fora das")
@@ -1662,6 +1795,17 @@ def comando_local(texto):
     """Comandos comuns resolvidos aqui mesmo, sem gastar nada da API."""
     t = _normalizar(texto)
     t = re.sub(r"\s+", " ", re.sub(r"\b(por favor|pra mim|para mim|ai)\b", "", t)).strip()
+    if esperando_resposta():
+        resposta = _resposta_confirmacao(t)
+        if resposta:
+            return resposta
+    m = re.fullmatch(r"(liga|ligar|ativa|ativar|acende|desliga|desligar|desativa|desativar|tira|apaga)( a)? "
+                     r"(luz noturna|luz azul|filtro de luz azul|modo noturno)", t)
+    if m:
+        return luz_noturna(not m.group(1).startswith(("desl", "desa", "tira", "apaga")))
+    m = re.fullmatch(r"(liga|ligar|ativa|ativar|coloca|poe|muda pro|muda para o|deixa)( o)? (tema|modo) (escuro|claro)", t)
+    if m:
+        return tema_do_windows(m.group(4))
     extra = RECURSOS.comando_local(t)
     if extra:
         return extra
@@ -1700,11 +1844,6 @@ def comando_local(texto):
         return atalho("midia_anterior")
     if re.fullmatch(r"(minimiza|minimizar) tudo|(mostra|mostrar) a area de trabalho", t):
         return atalho("minimizar_tudo")
-    if REVERTER and re.fullmatch(r"(pode )?(mantem|mantenha|manter|ficou bom|ta bom|deixa assim|confirma|"
-                                 r"gostei|pode deixar|isso|sim)( ai| assim| mesmo)?", t):
-        return manter_resolucao()
-    if REVERTER and re.fullmatch(r"(volta|voltar|desfaz|desfazer|nao gostei|ficou ruim|nao)( a| pra| para)?( anterior| resolucao| como estava)?", t):
-        return _reverter_resolucao(automatico=False)
     if re.search(r"\b(cancela|cancelar|cancele|para|parar|aborta|nao)\b.*\b(deslig|reinici)", t):
         return desligar_pc("cancelar")
     if re.fullmatch(r"que horas? (sao|e)|(me )?(fala|diz) a hora", t):
@@ -2083,7 +2222,9 @@ def transcrever(wav, forcar=False):
     if segs:
         sem_fala = sum(s.get("no_speech_prob", 0) for s in segs) / len(segs)
         confianca = sum(s.get("avg_logprob", 0) for s in segs) / len(segs)
-        if (sem_fala > 0.5 or confianca < -1.0) and separar_comando(texto) is None and not forcar:
+        curto = " ".join(_normalizar(texto).split())
+        curta_esperada = esperando_resposta() and (re.fullmatch(SIM, curto) or re.fullmatch(NAO, curto))
+        if (sem_fala > 0.5 or confianca < -1.0) and separar_comando(texto) is None and not forcar and not curta_esperada:
             log(f"descartado (ruído, sem_fala={sem_fala:.2f}, conf={confianca:.2f}): {texto}")
             return ""
     norm = _normalizar(texto).strip()
@@ -2133,6 +2274,9 @@ def falar(texto):
         finally:
             time.sleep(0.3)
             FALANDO.clear()
+            if REVERTER.get("armar"):            # acabou de avisar da resolução nova: agora conta os 15 s
+                REVERTER["armar"] = False
+                _armar_reversao(ESPERA_MANTER)
 
 
 def _falar(texto):
@@ -2268,7 +2412,7 @@ def eh_sair(texto):
     """Pedido para desligar o programa de vez."""
     t = re.sub(r"\s+", " ", _normalizar(texto)).strip()
     verbo = r"\b(desliga|desligar|encerra|encerrar|finaliza|fecha|fechar)( o| a)? "
-    if re.search(verbo + r"(seu |sua )?(proprio )?(orion|jarvis|assistente)\b", t):
+    if re.search(verbo + r"(seu |sua )?(proprio )?(orion|jarvis|assistente)\b(?! de foco)", t):
         return True
     if re.search(verbo + r"(seu |sua )(proprio )?(aplicativo|app|programa)\b", t):   # precisa do "seu"
         return True
