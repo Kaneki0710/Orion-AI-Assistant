@@ -1,5 +1,36 @@
 # Changelog
 
+## v0.4.0-alpha (07/12/2026)
+**Novidades**
+- 📅 **Agenda e listas**: "marca dentista sexta às 14h" (avisa antes), lista de compras e de tarefas, cronômetro
+- ☀️ **"Bom dia"**: clima, agenda, lembretes, e-mails e manchetes num resumo
+- 💬 **WhatsApp**: manda mensagem para contatos salvos (sempre confirma antes)
+- 📧 **E-mail** (só leitura) e **notificações do Windows**: lê e resume; opção de ler as notificações novas em voz alta
+- 🎬 **OBS**: gravar, pausar, salvar replay, trocar cena, mutar e live (com confirmação); abre o OBS sozinho
+- 🗂️ **Organizar pastas**: por tipo, data, extensão ou do jeito que você pedir; mostra o plano, pergunta e dá para desfazer
+- 📄 **Resumir**: vídeos do YouTube, a página aberta no navegador, PDF, Word e PowerPoint
+- 🌐 **Modo tradutor ao vivo**: português ⇄ inglês, espanhol, francês, italiano, alemão, japonês, chinês, coreano e russo
+- 📷 **Webcam**: "o que eu tô segurando?" (a câmera liga só na hora)
+- 🎙️ **Só obedecer a sua voz**: cadastro em 3 frases, reconhecimento offline
+- 🔔 **Avisos sozinho**: chuva chegando, disco cheio, memória alta e versão nova (quieto das 23h às 7h)
+- ⬆️ **Atualização**: "atualiza o Orion" baixa e abre o instalador da versão nova
+- 🎭 **Personalidades** (padrão, Jarvis, sério, engraçado, direto, amigável) e troca de voz/velocidade falando
+- 🧠 **Memória das conversas**: "o que a gente conversou ontem?"
+- 💵 Cotação de moedas, 📦 rastreio de encomendas e 🧩 instalar programas pelo winget (com confirmação)
+- ⚙️ Página **Integrações** nas Configurações; senhas do e-mail e do OBS criptografadas pelo Windows
+
+**Correções**
+- O Orion abre mesmo sem a chave do Groq e pede ela na configuração inicial (antes mostrava um aviso e fechava)
+- A legenda acompanha a voz em respostas longas (vira página junto com a fala)
+- A boas-vindas da configuração inicial só some quando ele termina de falar
+
+**Otimização (gasta bem menos tokens, a cota grátis dura mais)**
+- Cada pedido manda só as ferramentas e regras do assunto: um pedido simples caiu de ~1.600 para ~565 tokens (-65%)
+- Conversa simples e pesquisas usam primeiro o modelo menor, poupando a cota do modelo grande
+- Resposta máxima menor fora de código, histórico mais enxuto e pedidos sem espaços/acentos escapados
+- Recursos pesados (OBS, webcam, PDF, YouTube) só carregam no primeiro uso
+- As regras extras só vão para a IA quando o pedido é daquele assunto (respostas mais rápidas, gasta menos da cota grátis)
+
 ## v0.3.1-alpha (07/12/2026)
 **Novidades**
 - 🎨 **Configurações com visual novo**: azul-noite, cartões e botões arredondados, cabeçalho com estrelas, versão e status na lateral

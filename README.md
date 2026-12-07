@@ -1,108 +1,195 @@
+<div align="center">
+
 # 🛰️ Orion AI Assistant
 
-**O.R.I.O.N. — Operador de Rotinas e Inteligência Online**
+**Assistente de voz para Windows, em português, no estilo Jarvis.**<br>
+Você diz **"Hey Orion"**, uma galáxia aparece acima da barra de tarefas e ele faz o que você pedir no seu PC.
 
-Assistente de voz para Windows, em português, no estilo Jarvis. Você fala **"Hey Orion"**,
-um orb com a constelação de Órion sobe da barra de tarefas e ele faz o que você pedir no seu PC.
-Usa IA **gratuita** (Groq / Google Gemini).
+![Versão](https://img.shields.io/badge/versão-0.4.0--alpha-8fd3ff?style=flat-square)
+![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?style=flat-square&logo=windows&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3-3776ab?style=flat-square&logo=python&logoColor=white)
+![IA grátis](https://img.shields.io/badge/IA-grátis%20(Groq)-f55036?style=flat-square)
 
-> ⚠️ **Alpha Test (v0.3.1-alpha)**: versão de teste. Pode ter bugs.
+<img src="docs/orion_demo.gif" width="380" alt="O Orion ouvindo, pensando e respondendo com a legenda acendendo junto com a voz">
 
-![Visual Galáxia](docs/galaxia_animada.gif)
+**[⬇️ Baixar o instalador](../../releases/latest)** · [O que ele faz](#-o-que-ele-faz) · [Como instalar](#-como-instalar) · [Comandos](#%EF%B8%8F-exemplos-de-comandos) · [Privacidade](#-privacidade-e-segurança)
 
-![Visual Leve](docs/orb_leve.png)
+</div>
 
-## ✨ O que ele faz
-- 🎙️ **Chamada por voz** ("Hey Orion", "Ei Orion"…) com detector **offline** — a conversa ao redor nem sai do seu PC
-- 💬 **Modo conversa**: depois da resposta, continue falando sem repetir "Hey Orion"
-- 🪟 **Janelas**: abrir programas, focar, minimizar, maximizar, fechar e **mandar para outro monitor**
-- 🔊 **Volume e mídia**: aumentar, mutar, pausar, próxima música
-- 📂 **Arquivos**: achar por nome aproximado, abrir, ler, criar, editar (texto, linhas e planilhas .xlsx), mover, copiar, renomear e apagar — apagar vai para a Lixeira e sempre pede confirmação (só nas pastas que você liberar, com backup)
-- 💻 **Programação**: cria código, **roda** (.py / .java / .js), lê os erros e **corrige sozinho**, abre no VS Code
-- 🧠 **Memória**: lembra do que você conta sobre você
-- 🌐 **Responde ele mesmo**: perguntas de conhecimento na hora; coisas atuais ele pesquisa na internet sozinho e fala a resposta
-- 🎵 **Música, igual Alexa**: "toca Legião Urbana" dá play no YouTube e segue com parecidas; pausar, próxima, anterior
-- 🤖 **Claude**: "pergunta pro Claude…" / "pede pro Claude Code…" abre o app do Claude com o pedido
-- ⏰ **Lembretes e timers**: "me lembra daqui 20 minutos de tirar a pizza"
-- 📚 **Rotinas**: "modo estudo" abre e arruma os programas nos monitores (editável em `config.py`)
-- 👀 **Ler a tela**: "que erro é esse na minha tela?" (só tira print quando você pede)
-- 📋 **Texto copiado**: traduz, resume ou corrige o que você copiou e já deixa pronto para colar
-- 🌦️ **Clima e notícias**: previsão da sua cidade (Open-Meteo) e manchetes do g1
-- ✍️ **Ditado**: "escreve o que eu falar" digita onde o cursor estiver até você dizer "pronto"
-- 📊 **Status do PC**: processador, memória, placa de vídeo, disco e o que está pesando
-- ⚙️ **Configurações do PC**: tema claro/escuro, papel de parede, resolução e plano de energia (esses dois pedem confirmação)
-- ⏻ **Desligar / reiniciar / suspender** o PC, sempre com confirmação e 30 s para cancelar
-- ⌨️ **Tecla de atalho** (Ctrl+Alt+O) para chamar sem falar
-- 🌙 **Ajustes rápidos**: luz noturna, Assistente de foco, brilho, Bluetooth, modo de jogo, mouse, extensões/arquivos ocultos, tempo de tela e bloquear o PC — feitos na hora
-- 🌌 **Dois visuais**: **Galáxia** (gira, pulsa com as palavras e acende a legenda enquanto fala) ou **Leve** (orb minimalista, gasta o mínimo)
-- 🔔 **Efeitos sonoros** ao abrir e fechar (dá para desligar)
-- 🧭 **Configuração inicial** na primeira vez: nome, chave, visual e sons
-- 🎨 **Configurações** estilo Windows 11, 4 temas e orb grande flutuando na Área de Trabalho
-
-## 🚀 Como instalar
-1. Baixe o **`Instalar-Orion-AI-Assistant-v….exe`** da [última versão](../../releases) e abra.
-   Ele confere o Python (e oferece instalar se faltar), cria os atalhos e aparece em *Aplicativos* para desinstalar.
-2. Pegue uma chave **grátis** do Groq em [console.groq.com/keys](https://console.groq.com/keys).
-3. Abra o **Orion** (Menu Iniciar). Na primeira vez ele instala o que precisa e cria a pasta `dados/`.
-4. Cole a chave em Configurações → Chaves de API (ou em `dados/chave.txt`).
-
-Para atualizar, é só rodar o instalador da versão nova: **suas chaves, memória e configurações ficam como estão**.
-
-> Se o Windows mostrar *"O Windows protegeu o computador"*: **Mais informações → Executar assim mesmo**
-> (o .exe não tem assinatura digital paga).
-
-Opcional: uma chave do **Google Gemini** ([aistudio.google.com/apikey](https://aistudio.google.com/apikey))
-em `dados/chave_gemini.txt` serve de reserva quando o Groq bate o limite grátis.
-
-## 🗣️ Comandos
-| Fale | O que acontece |
-|---|---|
-| **"Hey Orion, abre o Discord"** | abre (ou traz para frente) |
-| **"Hey Orion"** | som de abrir → fale o pedido |
-| **"Dispensado"** / "pode minimizar" / clique no orb | esconde o orb |
-| **"Hey Orion, desliga"** | fecha o Orion |
-| "manda o Chrome pro monitor principal" | troca a janela de monitor |
-| "cria um programa em Python que… e roda" | escreve, executa e corrige |
-| "procura o relatório de vendas" | acha o arquivo mesmo com nome aproximado |
-| "lembra que…" | guarda na memória |
-| "me lembra às 18h de ligar pro João" | lembrete (o orb aparece e fala na hora) |
-| "modo estudo" | VS Code no monitor principal + Udemy no Edge no segundo |
-| "que erro é esse na tela?" | olha a tela e explica |
-| "traduz o que eu copiei para inglês" | traduz e copia o resultado |
-| "vai chover hoje?" / "notícias de tecnologia" | clima / manchetes |
-| "escreve o que eu falar" … "pronto" | ditado |
-| "como tá meu PC?" | uso de processador, memória, placa de vídeo e disco |
-| "liga a luz noturna" / "ativa o assistente de foco só alarmes" | muda na hora |
-| "coloca o brilho em 40" / "desliga o Bluetooth" / "bloqueia o PC" | ajustes rápidos |
-| "move o relatório dos downloads pra pasta projetos" | move (e "desfaz" volta) |
-| "apaga os .tmp dos downloads" | pergunta antes e manda para a Lixeira |
-| "toca Matuê" / "pausa a música" / "próxima" | música no YouTube |
-| "pergunta pro Claude o que é recursão" | abre o Claude com a pergunta |
-| "quem ganhou o jogo do Flamengo ontem?" | pesquisa na internet e responde falando |
-| "muda a resolução para 1600x900" | pede confirmação e volta sozinho em 15 s se você não disser "mantém" |
-
-Abrir o **Orion.exe** com ele já aberto abre as **Configurações** (também pelo ícone perto do relógio).
-
-## 📁 Pastas
-```
-Orion.exe        abre o Orion
-app/             o programa (Python)
-dados/           SUAS coisas: chaves, memória, configurações, log  (criada na 1ª vez, nunca vai para o Git)
-ferramentas/     parar o Orion, modo terminal, reinstalar dependências
-launcher/        código-fonte do Orion.exe
-instalador/      código-fonte do instalador
-```
-
-## 🔒 Privacidade
-- Suas chaves e memória ficam só em `dados/`, no seu PC.
-- O "Hey Orion" é detectado **offline**. Só a fala depois dele vai para o Groq (transcrição + IA).
-- No plano grátis do **Gemini**, o Google pode usar as conversas para melhorar os modelos — evite dados sensíveis quando ele estiver em uso.
-- "Ler a tela" só tira print quando você pede, e manda a imagem para o modelo de visão do Groq.
-- Ele só mexe em arquivos das pastas que **você** liberar, faz backup antes de editar, e apagar sempre pede confirmação e manda para a **Lixeira**.
-- Perguntas sobre coisas atuais usam a busca na web do próprio Groq.
-
-## 🧰 Feito com
-Python · tkinter · [Vosk](https://alphacephei.com/vosk/) · [Groq](https://groq.com) · Google Gemini · edge-tts · pystray
+> [!NOTE]
+> **Versão Alpha (0.4.0-alpha):** em testes, pode ter bugs. Veja o que mudou no [CHANGELOG](CHANGELOG.md).
 
 ---
-© 2026. Todos os direitos reservados.
+
+## ✨ O que ele faz
+
+**🗣️ Conversa**
+- Chamada por voz ("Hey Orion") com detector **offline**: o que você fala perto do PC nem sai dele
+- Responde ele mesmo, falando; coisas atuais ele pesquisa na internet sozinho
+- Modo conversa (continue falando sem repetir "Hey Orion"), memória do que você conta e das conversas anteriores
+- Personalidades: padrão, Jarvis, sério, engraçado, direto ou amigável
+- Só obedece a **sua voz** (opcional, reconhecimento offline)
+- Modo **tradutor ao vivo** (português ⇄ inglês, espanhol, francês…)
+
+**📅 Dia a dia**
+- "Bom dia": clima, agenda, lembretes, e-mails e manchetes num resumo
+- Agenda, listas (compras, tarefas), lembretes, timers e cronômetro
+- Clima, notícias, cotação de moedas e rastreio de encomendas
+- Avisa sozinho: chuva chegando, disco cheio, memória alta, versão nova
+
+**💬 Comunicação**
+- Manda mensagem no **WhatsApp** (sempre confirma antes)
+- Lê e resume seus **e-mails** (só leitura) e as **notificações** do Windows
+
+**🖥️ PC e Windows**
+- Abre programas, organiza janelas e **manda para outro monitor**
+- Luz noturna, tema, brilho, Bluetooth, Assistente de foco, resolução, plano de energia…
+- Música (YouTube/Spotify), volume e mídia, rotinas (ex.: "modo estudo")
+- Desligar/reiniciar sempre com confirmação e 30 s para cancelar
+
+**📂 Arquivos e código**
+- Acha, abre, lê, cria, edita, move, renomeia e apaga (Lixeira + confirmação), com "desfaz"
+- **Organiza pastas** do seu jeito ou sozinho (por tipo, data, regras…)
+- Lê e resume **PDF, Word, PowerPoint, páginas e vídeos do YouTube**
+- Escreve código, roda, lê o erro e corrige; abre no VS Code; instala programas (winget)
+
+**🎬 Criadores**
+- Controla o **OBS**: gravar, pausar, salvar replay, trocar cena, mutar, live
+
+**👀 Visão**
+- "Que erro é esse na tela?" (print só quando você pede) e "o que eu tô segurando?" pela **webcam**
+
+## 🌌 Dois visuais
+
+<div align="center">
+<img src="docs/visuais.png" width="820" alt="Visual Galáxia e visual Leve lado a lado">
+</div>
+
+A **Galáxia** gira, pulsa no ritmo das palavras e acende a legenda conforme ele fala.
+O **Leve** é um orb minimalista para quem quer gastar o mínimo do PC. Dá para trocar nas Configurações.
+
+## 🚀 Como instalar
+
+1. Baixe o **`Instalar-Orion-AI-Assistant-v….exe`** da [última versão](../../releases/latest) e abra.
+2. Clique em **Instalar** (se faltar Python, ele oferece instalar).
+3. Na primeira vez, o Orion abre a tela **"Vamos configurar o seu Orion"**: cole sua chave **grátis** do Groq
+   ([console.groq.com/keys](https://console.groq.com/keys)) e escolha o visual e os sons.
+4. Pronto. É só dizer **"Hey Orion"**.
+
+<div align="center">
+<img src="docs/instalador.png" width="820" alt="Telas do instalador">
+</div>
+
+- **Atualizar:** rode o instalador da versão nova (ou diga "atualiza o Orion"). Suas chaves, memória e configurações ficam.
+- **"O Windows protegeu o computador"?** Clique em **Mais informações → Executar assim mesmo** (o .exe não tem assinatura digital paga).
+- **Opcional:** uma chave do [Google Gemini](https://aistudio.google.com/apikey) serve de reserva quando o Groq bate o limite grátis.
+
+## 🗣️ Exemplos de comandos
+
+<details open>
+<summary><b>Básico</b></summary>
+
+| Fale | O que acontece |
+|---|---|
+| "Hey Orion" | som de abrir → fale o pedido |
+| "Hey Orion, abre o Discord" | abre (ou traz para frente) |
+| "dispensado" / "pode minimizar" | esconde o Orion |
+| "Hey Orion, desliga" | fecha o Orion |
+| "bom dia" | resumo do dia |
+| "quem ganhou o jogo ontem?" | pesquisa e responde falando |
+
+</details>
+
+<details>
+<summary><b>Dia a dia</b></summary>
+
+| Fale | O que acontece |
+|---|---|
+| "marca dentista sexta às 14h" | agenda + aviso 15 min antes |
+| "coloca pão e leite na lista de compras" | lista de compras |
+| "me lembra daqui 20 minutos de tirar a pizza" | lembrete/timer |
+| "inicia o cronômetro" | cronômetro |
+| "quanto tá o dólar?" | cotação |
+| "rastreia o código AB123456789BR" | situação da encomenda |
+| "vai chover hoje?" / "notícias de tecnologia" | clima / manchetes |
+
+</details>
+
+<details>
+<summary><b>Comunicação</b></summary>
+
+| Fale | O que acontece |
+|---|---|
+| "manda pro João que vou atrasar" | confirma e manda no WhatsApp |
+| "tenho e-mail importante?" | lê e resume a caixa de entrada |
+| "lê minhas notificações" | notificações recentes do Windows |
+| "modo tradutor em inglês" | traduz a conversa ao vivo |
+
+</details>
+
+<details>
+<summary><b>PC, arquivos e código</b></summary>
+
+| Fale | O que acontece |
+|---|---|
+| "manda o Chrome pro monitor principal" | troca a janela de monitor |
+| "liga a luz noturna" / "coloca o brilho em 40" | ajusta na hora |
+| "organiza minha pasta de Downloads" | mostra o plano, pergunta e organiza ("desfaz" volta) |
+| "separa os prints numa pasta Prints" | organiza com a sua regra |
+| "resume esse vídeo" / "resume esse PDF" | lê e resume |
+| "cria um programa em Python que… e roda" | escreve, executa e corrige |
+| "instala o Discord" | instala pelo winget (com confirmação) |
+| "que erro é esse na tela?" | olha a tela e explica |
+| "toca Matuê" / "pausa" / "próxima" | música |
+| "modo estudo" | VS Code num monitor, Udemy no outro |
+
+</details>
+
+<details>
+<summary><b>OBS e webcam</b></summary>
+
+| Fale | O que acontece |
+|---|---|
+| "começa a gravar" / "para de gravar" | gravação no OBS |
+| "salva o replay" / "clipa isso" | salva o replay |
+| "muda pra cena Jogo" | troca de cena |
+| "o que eu tô segurando?" | foto pela webcam e responde |
+
+</details>
+
+## 🔌 Integrações (opcional)
+
+Em **Configurações → Integrações**:
+
+- **E-mail:** endereço + *senha de app* (no Gmail: [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords)). Só leitura.
+- **OBS:** no OBS, *Ferramentas → Configurações do servidor WebSocket → Ativar*, e cole a senha.
+- **Sua voz:** leia 3 frases e ligue "Só obedecer a minha voz".
+- **WhatsApp:** diga "salva o número do João: 11 91234-5678".
+
+## 🔒 Privacidade e segurança
+
+- Suas chaves, memória e configurações ficam só na pasta `dados/`, no seu PC. As senhas do e-mail e do OBS ficam **criptografadas pelo Windows**.
+- O "Hey Orion" e o reconhecimento da sua voz são **offline**. Só a fala depois do "Hey Orion" vai para o Groq.
+- Tela e webcam: só quando você pede; a imagem vai para o modelo de visão do Groq e a câmera desliga logo depois.
+- Confirmação antes de: mandar mensagem, organizar ou apagar arquivos, instalar programas, live, desligar o PC, resolução e plano de energia.
+- Arquivos: só nas pastas que **você** liberar; apagar vai para a **Lixeira**. Ele não mexe em firewall, antivírus, contas, drivers nem registro.
+- No plano grátis do **Gemini**, o Google pode usar as conversas para melhorar os modelos: evite dados sensíveis quando ele estiver em uso.
+
+## 📁 Pastas
+
+```
+Orion.exe       abre o Orion (com ele aberto, abre as Configurações)
+app/            o programa (Python)
+dados/          SUAS coisas: chaves, memória, configurações e log (nunca vai para o Git)
+ferramentas/    parar o Orion, modo terminal, reinstalar dependências
+launcher/       código-fonte do Orion.exe
+instalador/     código-fonte do instalador
+```
+
+## 🧰 Feito com
+
+Python · tkinter · [Vosk](https://alphacephei.com/vosk/) · [Groq](https://groq.com) · Google Gemini · edge-tts · Open-Meteo · pystray
+
+---
+
+<div align="center"><sub>© 2026 · Todos os direitos reservados</sub></div>
