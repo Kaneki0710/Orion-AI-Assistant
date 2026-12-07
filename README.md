@@ -6,20 +6,23 @@ Assistente de voz para Windows, em português, no estilo Jarvis. Você fala **"H
 um orb com a constelação de Órion sobe da barra de tarefas e ele faz o que você pedir no seu PC.
 Usa IA **gratuita** (Groq / Google Gemini).
 
-> ⚠️ **Alpha Test (v0.2.1-alpha)**: versão de teste. Pode ter bugs.
+> ⚠️ **Alpha Test (v0.3.0-alpha)**: versão de teste. Pode ter bugs.
 
-![Orb do Orion](docs/orb.png)
+![Visual Galáxia](docs/galaxia_animada.gif)
 
-![Visual Galáxia](docs/galaxia.png)
+![Visual Leve](docs/orb_leve.png)
 
 ## ✨ O que ele faz
 - 🎙️ **Chamada por voz** ("Hey Orion", "Ei Orion"…) com detector **offline** — a conversa ao redor nem sai do seu PC
 - 💬 **Modo conversa**: depois da resposta, continue falando sem repetir "Hey Orion"
 - 🪟 **Janelas**: abrir programas, focar, minimizar, maximizar, fechar e **mandar para outro monitor**
 - 🔊 **Volume e mídia**: aumentar, mutar, pausar, próxima música
-- 📂 **Arquivos**: achar por nome aproximado, abrir, ler, criar e editar (só nas pastas que você liberar, com backup)
+- 📂 **Arquivos**: achar por nome aproximado, abrir, ler, criar, editar (texto, linhas e planilhas .xlsx), mover, copiar, renomear e apagar — apagar vai para a Lixeira e sempre pede confirmação (só nas pastas que você liberar, com backup)
 - 💻 **Programação**: cria código, **roda** (.py / .java / .js), lê os erros e **corrige sozinho**, abre no VS Code
 - 🧠 **Memória**: lembra do que você conta sobre você
+- 🌐 **Responde ele mesmo**: perguntas de conhecimento na hora; coisas atuais ele pesquisa na internet sozinho e fala a resposta
+- 🎵 **Música, igual Alexa**: "toca Legião Urbana" dá play no YouTube e segue com parecidas; pausar, próxima, anterior
+- 🤖 **Claude**: "pergunta pro Claude…" / "pede pro Claude Code…" abre o app do Claude com o pedido
 - ⏰ **Lembretes e timers**: "me lembra daqui 20 minutos de tirar a pizza"
 - 📚 **Rotinas**: "modo estudo" abre e arruma os programas nos monitores (editável em `config.py`)
 - 👀 **Ler a tela**: "que erro é esse na minha tela?" (só tira print quando você pede)
@@ -31,7 +34,10 @@ Usa IA **gratuita** (Groq / Google Gemini).
 - ⏻ **Desligar / reiniciar / suspender** o PC, sempre com confirmação e 30 s para cancelar
 - ⌨️ **Tecla de atalho** (Ctrl+Alt+O) para chamar sem falar
 - 🌙 **Ajustes rápidos**: luz noturna, Assistente de foco, brilho, Bluetooth, modo de jogo, mouse, extensões/arquivos ocultos, tempo de tela e bloquear o PC — feitos na hora
-- 🎨 **Configurações** estilo Windows 11, 4 temas, orb grande flutuando na Área de Trabalho e o visual **Galáxia** (teste)
+- 🌌 **Dois visuais**: **Galáxia** (gira, pulsa com as palavras e acende a legenda enquanto fala) ou **Leve** (orb minimalista, gasta o mínimo)
+- 🔔 **Efeitos sonoros** ao abrir e fechar (dá para desligar)
+- 🧭 **Configuração inicial** na primeira vez: nome, chave, visual e sons
+- 🎨 **Configurações** estilo Windows 11, 4 temas e orb grande flutuando na Área de Trabalho
 
 ## 🚀 Como instalar
 1. Baixe o **`Instalar-Orion-AI-Assistant-v….exe`** da [última versão](../../releases) e abra.
@@ -52,7 +58,7 @@ em `dados/chave_gemini.txt` serve de reserva quando o Groq bate o limite grátis
 | Fale | O que acontece |
 |---|---|
 | **"Hey Orion, abre o Discord"** | abre (ou traz para frente) |
-| **"Hey Orion"** | bip → fale o pedido |
+| **"Hey Orion"** | som de abrir → fale o pedido |
 | **"Dispensado"** / "pode minimizar" / clique no orb | esconde o orb |
 | **"Hey Orion, desliga"** | fecha o Orion |
 | "manda o Chrome pro monitor principal" | troca a janela de monitor |
@@ -68,6 +74,11 @@ em `dados/chave_gemini.txt` serve de reserva quando o Groq bate o limite grátis
 | "como tá meu PC?" | uso de processador, memória, placa de vídeo e disco |
 | "liga a luz noturna" / "ativa o assistente de foco só alarmes" | muda na hora |
 | "coloca o brilho em 40" / "desliga o Bluetooth" / "bloqueia o PC" | ajustes rápidos |
+| "move o relatório dos downloads pra pasta projetos" | move (e "desfaz" volta) |
+| "apaga os .tmp dos downloads" | pergunta antes e manda para a Lixeira |
+| "toca Matuê" / "pausa a música" / "próxima" | música no YouTube |
+| "pergunta pro Claude o que é recursão" | abre o Claude com a pergunta |
+| "quem ganhou o jogo do Flamengo ontem?" | pesquisa na internet e responde falando |
 | "muda a resolução para 1600x900" | pede confirmação e volta sozinho em 15 s se você não disser "mantém" |
 
 Abrir o **Orion.exe** com ele já aberto abre as **Configurações** (também pelo ícone perto do relógio).
@@ -87,7 +98,8 @@ instalador/      código-fonte do instalador
 - O "Hey Orion" é detectado **offline**. Só a fala depois dele vai para o Groq (transcrição + IA).
 - No plano grátis do **Gemini**, o Google pode usar as conversas para melhorar os modelos — evite dados sensíveis quando ele estiver em uso.
 - "Ler a tela" só tira print quando você pede, e manda a imagem para o modelo de visão do Groq.
-- Ele só mexe em arquivos das pastas que **você** liberar, faz backup antes de editar e nunca apaga arquivos.
+- Ele só mexe em arquivos das pastas que **você** liberar, faz backup antes de editar, e apagar sempre pede confirmação e manda para a **Lixeira**.
+- Perguntas sobre coisas atuais usam a busca na web do próprio Groq.
 
 ## 🧰 Feito com
 Python · tkinter · [Vosk](https://alphacephei.com/vosk/) · [Groq](https://groq.com) · Google Gemini · edge-tts · pystray

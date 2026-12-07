@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.3.0-alpha (07/12/2026)
+**Novidades**
+- 🧭 **Configuração inicial** ("Vamos configurar o seu Orion"): nome, chave do Groq, visual e sons
+- 🌌 **Galáxia é o visual padrão**, com novas animações: abre num "big bang", fecha implodindo, pulsa no ritmo das **palavras de verdade** da voz e a legenda **acende conforme ele fala**
+- ⚪ **Visual Leve** refeito: orb minimalista com anel de onda, spinner ao pensar e borda que se desenha ao abrir (~0,4 ms por quadro)
+- 🔔 **Efeitos sonoros** de abrir, fechar e desligar (gerados pelo próprio Orion), com opção de desligar e volume
+- 🌐 **Ele mesmo responde** perguntas; coisas atuais ele pesquisa na internet (busca do Groq) em vez de abrir o navegador
+- 🎵 **Música**: toca no YouTube/YouTube Music e segue com parecidas; pausar, próxima, anterior; Spotify abre a busca
+- 🤖 **Claude**: "pergunta pro Claude…" / "pede pro Claude Code…" abre o app do Claude com o pedido (entende "Cloud" também)
+- 📂 **Arquivos**: mover, copiar, renomear, apagar (Lixeira, com confirmação), desfazer, editar por linhas e células de planilha .xlsx
+
+**Melhorias**
+- Fala começa bem mais rápido (fala a 1ª frase enquanto prepara o resto) e voz um pouco mais rápida
+- Animações muito mais lisas: compasso fixo, relógio de 1 ms e desenho em lote (de 2 para 39 quadros/s com o PC ocupado)
+- O 1º pedido depois de "Hey Orion" nunca é ignorado
+- Legenda não estoura mais com o orb grande
+
+**Correções**
+- O som/voz não fazem mais o microfone "se ouvir"
+- Comandos do Windows com limite de tempo (nada fica travado)
+
 ## v0.2.1-alpha (07/12/2026)
 **Novidades**
 - **Luz noturna** liga e desliga na hora ("liga a luz noturna")
