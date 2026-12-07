@@ -6,7 +6,7 @@ Assistente de voz para Windows, em português, no estilo Jarvis. Você fala **"H
 um orb com a constelação de Órion sobe da barra de tarefas e ele faz o que você pedir no seu PC.
 Usa IA **gratuita** (Groq / Google Gemini).
 
-> ⚠️ **Alpha Test (v0.2.0-alpha)**: versão de teste. Pode ter bugs.
+> ⚠️ **Alpha Test (v0.2.1-alpha)**: versão de teste. Pode ter bugs.
 
 ![Orb do Orion](docs/orb.png)
 
@@ -30,6 +30,7 @@ Usa IA **gratuita** (Groq / Google Gemini).
 - ⚙️ **Configurações do PC**: tema claro/escuro, papel de parede, resolução e plano de energia (esses dois pedem confirmação)
 - ⏻ **Desligar / reiniciar / suspender** o PC, sempre com confirmação e 30 s para cancelar
 - ⌨️ **Tecla de atalho** (Ctrl+Alt+O) para chamar sem falar
+- 🌙 **Ajustes rápidos**: luz noturna, Assistente de foco, brilho, Bluetooth, modo de jogo, mouse, extensões/arquivos ocultos, tempo de tela e bloquear o PC — feitos na hora
 - 🎨 **Configurações** estilo Windows 11, 4 temas, orb grande flutuando na Área de Trabalho e o visual **Galáxia** (teste)
 
 ## 🚀 Como instalar
@@ -65,6 +66,8 @@ em `dados/chave_gemini.txt` serve de reserva quando o Groq bate o limite grátis
 | "vai chover hoje?" / "notícias de tecnologia" | clima / manchetes |
 | "escreve o que eu falar" … "pronto" | ditado |
 | "como tá meu PC?" | uso de processador, memória, placa de vídeo e disco |
+| "liga a luz noturna" / "ativa o assistente de foco só alarmes" | muda na hora |
+| "coloca o brilho em 40" / "desliga o Bluetooth" / "bloqueia o PC" | ajustes rápidos |
 | "muda a resolução para 1600x900" | pede confirmação e volta sozinho em 15 s se você não disser "mantém" |
 
 Abrir o **Orion.exe** com ele já aberto abre as **Configurações** (também pelo ícone perto do relógio).

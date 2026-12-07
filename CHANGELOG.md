@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.2.1-alpha (07/12/2026)
+**Novidades**
+- **Luz noturna** liga e desliga na hora ("liga a luz noturna")
+- **Assistente de foco**: só alarmes, só prioridade ou desligado, sem precisar mexer na página
+- **Ajustes rápidos**: brilho do monitor, Bluetooth, modo de jogo, velocidade do mouse, mostrar extensões e arquivos ocultos,
+  tempo para desligar a tela / suspender e bloquear o PC
+- Transparência do Windows liga/desliga
+
+**Correções**
+- Respostas curtas como "pode" e "sim" não são mais descartadas quando ele está esperando uma confirmação
+- Confirmações (resolução, energia, desligar) resolvidas na hora, sem passar pela IA
+- Resolução nova: os 15 segundos para dizer "mantém" só começam depois que ele termina de falar
+- Orb e Galáxia se recentralizam sozinhos quando a resolução ou a barra de tarefas mudam
+- "Desliga o assistente de foco" não fecha mais o Orion
+
 ## v0.2.0-alpha (07/12/2026)
 **Novidades**
 - **Instalador** (`Instalar-Orion-AI-Assistant-v0.2.0-alpha.exe`): confere o Python, cria atalhos, desinstalador e atualização sem perder `dados/`
