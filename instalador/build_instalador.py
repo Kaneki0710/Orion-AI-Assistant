@@ -17,8 +17,8 @@ from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
 RAIZ = AQUI.parent                       # pasta do repositório / do Orion
-INCLUIR = ["app", "ferramentas", "Orion.exe", "LEIA-ME.md"]
-PULAR = {"__pycache__", "dados", "_versao_antiga"}
+INCLUIR = ["app", "barra", "ferramentas", "Orion.exe", "LEIA-ME.md"]
+PULAR = {"__pycache__", "dados", "_versao_antiga", "src", "target", ".cargo", ".ruff_cache"}
 
 
 def versao():
@@ -33,7 +33,7 @@ def arquivos():
             yield p
         elif p.is_dir():
             for f in sorted(p.rglob("*")):
-                if f.is_file() and not (PULAR & set(f.relative_to(RAIZ).parts)) and f.suffix != ".pyc":
+                if f.is_file() and not (PULAR & set(f.relative_to(RAIZ).parts)) and f.suffix not in (".pyc", ".log") and not f.name.endswith("_novo.exe"):
                     yield f
         else:
             sys.exit(f"Faltando: {p}")
