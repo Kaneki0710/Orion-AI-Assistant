@@ -1,0 +1,921 @@
+//! Painel de configurações rápidas (igual ao do Windows 11), mas tudo funciona aqui mesmo,
+//! sem abrir as Configurações do Windows: Wi-Fi (liga/desliga e escolhe a rede), Bluetooth,
+//! microfone, luz noturna, economia de energia, Orion, volume e bateria.
+//! Desenho suavizado, sombra, animação de abrir e de trocar de tela.
+
+use crate::sistema::{self, Rede, RedeWifi};
+use crate::tela::Tela;
+use crate::{abrir, misturar, w};
+use std::cell::RefCell;
+use std::time::Instant;
+use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Item {
+    Wifi,
+    WifiLista,
+    Bluetooth,
+    Microfone,
+    Luz,
+    Economia,
+    Orion,
+    Mudo,
+    Volume,
+    Engrenagem,
+    Voltar,
+    WifiChave,
+    Rede(usize),
+    MaisWifi,
+}
+
+pub struct Cores {
+    pub fundo: u32,
+    pub destaque: u32,
+    pub texto: u32,
+    #[allow(dead_code)]
+    pub cantos: i32,
+}
+
+#[derive(Default, Clone)]
+struct Estado {
+    wifi: Option<bool>,
+    bt: Option<bool>,
+    mic: Option<bool>, // Some(true) = mudo
+    luz: bool,
+    eco: bool,
+    redes: Vec<RedeWifi>,
+    carregando_redes: bool,
+}
+
+struct Painel {
+    hwnd: HWND,
+    esc: f32,
+    cores: Cores,
+    vol: f32,
+    mudo: bool,
+    rede: Rede,
+    bat: Option<(u8, bool)>,
+    est: Estado,
+    hover: Option<Item>,
+    anim: Vec<(Item, f32)>,
+    arrastando: bool,
+    areas: Vec<(Item, RECT)>,
+    trilho: RECT,
+    fonte: HFONT,
+    fonte_peq: HFONT,
+    fonte_titulo: HFONT,
+    icones: HFONT,
+    icones_peq: HFONT,
+    atalho_orion: Vec<u16>,
+    abriu: Instant,
+    pos: (i32, i32),
+    tam: (i32, i32),
+    em_cima: bool,
+    lista: bool,  // mostrando a lista de redes Wi-Fi
+    redes_t: Instant,               // quando a lista mudou (as linhas aparecem uma a uma)
+    transicao: Option<(Tela, Tela)>, // as duas telas prontas enquanto deslizam (não redesenha a cada quadro)
+    troca: f32,   // 0 = tela principal, 1 = lista (animado)
+    aviso: String,
+    base: Vec<u32>,
+    tela: Option<Tela>,
+    ultimo_quadro: Instant,
+    animando: bool,
+}
+
+thread_local! {
+    static PAINEL: RefCell<Option<Painel>> = const { RefCell::new(None) };
+    static FECHOU: RefCell<Option<Instant>> = const { RefCell::new(None) };
+}
+
+const SOMBRA: i32 = 16;
+const WM_ESTADO: u32 = WM_APP + 20;
+const T_ANIM: usize = 1;
+const T_ATUALIZA: usize = 2;
+const T_REDES: usize = 3;
+const WM_REDES: u32 = WM_APP + 21;
+const WM_BUSCA_FIM: u32 = WM_APP + 22;
+
+fn com<R>(f: impl FnOnce(&mut Painel) -> R) -> Option<R> {
+    PAINEL.with(|p| p.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
+}
+
+pub fn aberto() -> bool {
+    PAINEL.with(|p| p.borrow().is_some())
+}
+
+/// Desliga o que o painel ligou por conta própria (luz noturna) quando a barra fecha.
+pub fn ao_fechar_barra() {
+    if sistema::luz_noturna() {
+        sistema::definir_luz_noturna(false);
+    }
+}
+
+/// Lê o estado dos rádios etc. numa thread (o Windows demora para responder) e avisa o painel.
+fn ler_estado(hwnd: HWND, redes: bool) {
+    let h = hwnd as isize;
+    std::thread::spawn(move || {
+        sistema::iniciar_com();
+        let mut e = Estado {
+            wifi: sistema::radio_ligado(true),
+            bt: sistema::radio_ligado(false),
+            mic: sistema::microfone_mudo(),
+            luz: sistema::luz_noturna(),
+            eco: sistema::economia(),
+            ..Default::default()
+        };
+        if redes {
+            e.redes = sistema::redes_wifi();
+        }
+        let caixa = Box::new(e);
+        unsafe { PostMessageW(h as HWND, WM_ESTADO, redes as usize, Box::into_raw(caixa) as isize) };
+    });
+}
+
+/// Lista de redes numa thread; chega pelo WM_REDES.
+fn ler_redes(hwnd: HWND) {
+    let h = hwnd as isize;
+    std::thread::spawn(move || {
+        let v = Box::new(sistema::redes_wifi());
+        unsafe { PostMessageW(h as HWND, WM_REDES, 0, Box::into_raw(v) as isize) };
+    });
+}
+
+/// Abre o painel encostado na barra (ou fecha, se já estiver aberto).
+pub fn alternar(barra: &RECT, direita: i32, esc: f32, cores: Cores, icones_face: &str, atalho_orion: Vec<u16>) {
+    if aberto() {
+        // pega a janela e fecha FORA do empréstimo (o fechar chama o WM_DESTROY, que mexe no painel)
+        if let Some(h) = com(|p| p.hwnd) {
+            unsafe { DestroyWindow(h) };
+        }
+        return;
+    }
+    if FECHOU.with(|f| f.borrow().map(|t| t.elapsed().as_millis() < 250).unwrap_or(false)) {
+        return;
+    }
+    unsafe {
+        let inst = GetModuleHandleW(std::ptr::null());
+        let classe = w("OrionPainel");
+        let wc = WNDCLASSW {
+            style: 0,
+            lpfnWndProc: Some(proc_painel),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: inst,
+            hIcon: 0,
+            hCursor: LoadCursorW(0, IDC_ARROW),
+            hbrBackground: 0,
+            lpszMenuName: std::ptr::null(),
+            lpszClassName: classe.as_ptr(),
+        };
+        RegisterClassW(&wc);
+        let larg = (360.0 * esc) as i32 + 2 * SOMBRA;
+        let alt = (334.0 * esc) as i32 + 2 * SOMBRA;
+        let margem = (10.0 * esc) as i32;
+        let x = (direita - larg + SOMBRA).max(barra.left - SOMBRA + margem);
+        let em_cima = barra.top <= 0 && barra.bottom < 200;
+        let y = if em_cima { barra.bottom + margem - SOMBRA } else { barra.top - alt - margem + SOMBRA };
+        let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED, classe.as_ptr(), w("Configurações rápidas").as_ptr(),
+                                   WS_POPUP, x, y, larg, alt, 0, 0, inst, std::ptr::null());
+        if hwnd == 0 {
+            return;
+        }
+        let face = w(icones_face);
+        let ui = w("Segoe UI");
+        let semi = w("Segoe UI Semibold");
+        let q = ANTIALIASED_QUALITY as u32;
+        let px = |v: f32| (v * esc) as i32;
+        let (vol, mudo) = sistema::volume().unwrap_or((0.0, true));
+        let p = Painel {
+            hwnd,
+            esc,
+            cores,
+            vol,
+            mudo,
+            rede: sistema::rede(),
+            bat: sistema::bateria(),
+            est: Estado { luz: sistema::luz_noturna(), eco: sistema::economia(), mic: sistema::microfone_mudo(),
+                          redes: sistema::redes_guardadas(), ..Default::default() },
+            hover: None,
+            anim: vec![],
+            arrastando: false,
+            areas: vec![],
+            trilho: RECT { left: 0, top: 0, right: 0, bottom: 0 },
+            fonte: CreateFontW(-px(12.5), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, q, 0, ui.as_ptr()),
+            fonte_peq: CreateFontW(-px(11.0), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, q, 0, ui.as_ptr()),
+            fonte_titulo: CreateFontW(-px(14.0), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, q, 0, semi.as_ptr()),
+            icones: CreateFontW(-px(16.0), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, q, 0, face.as_ptr()),
+            icones_peq: CreateFontW(-px(11.0), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, q, 0, face.as_ptr()),
+            atalho_orion,
+            abriu: Instant::now(),
+            pos: (x, y),
+            tam: (larg, alt),
+            em_cima,
+            lista: false,
+            redes_t: Instant::now(),
+            transicao: None,
+            troca: 0.0,
+            aviso: String::new(),
+            base: vec![],
+            tela: None,
+            ultimo_quadro: Instant::now(),
+            animando: false,
+        };
+        PAINEL.with(|c| *c.borrow_mut() = Some(p));
+        com(|p| p.desenhar());
+        ShowWindow(hwnd, SW_SHOW);
+        SetForegroundWindow(hwnd);
+        animar(hwnd);
+        SetTimer(hwnd, T_ATUALIZA, 1000, None);
+        ler_estado(hwnd, false);
+        ler_redes(hwnd); // já deixa a lista pronta para quando você abrir as redes
+    }
+}
+
+fn icone_wifi(r: &Rede, ligado: Option<bool>) -> &'static str {
+    if ligado == Some(false) {
+        return "\u{EB55}";
+    }
+    if !r.wifi {
+        if r.internet { "\u{E839}" } else { "\u{EB55}" }
+    } else {
+        sinal(r.sinal)
+    }
+}
+
+fn sinal(s: u32) -> &'static str {
+    if s > 75 { "\u{E701}" } else if s > 50 { "\u{E874}" } else if s > 25 { "\u{E873}" } else { "\u{E872}" }
+}
+
+fn icone_volume(v: f32, mudo: bool) -> &'static str {
+    if mudo || v <= 0.001 {
+        "\u{E74F}"
+    } else if v < 0.34 {
+        "\u{E993}"
+    } else if v < 0.67 {
+        "\u{E994}"
+    } else {
+        "\u{E995}"
+    }
+}
+
+fn suave(k: f32) -> f32 {
+    1.0 - (1.0 - k.clamp(0.0, 1.0)).powi(3)
+}
+
+/// Copia `src` para `dst` deslocado em dx, só dentro de [x0, x1) (o resto fica de fora).
+fn colar_recortado(dst: &mut Tela, src: &mut Tela, dx: i32, x0: i32, x1: i32, y0: i32, y1: i32) {
+    let w = dst.w;
+    let dh = dst.h;
+    let sw = src.w;
+    let s: &[u32] = src.pixels();
+    let d = dst.pixels();
+    for y in y0.max(0)..y1.min(dh) {
+        for x in x0.max(0)..x1.min(w) {
+            let sx = x - dx;
+            if sx < 0 || sx >= sw {
+                continue;
+            }
+            let p = s[(y * sw + sx) as usize];
+            let a = (p >> 24) & 0xff;
+            if a == 0 {
+                continue;
+            }
+            // "por cima" com pixels pré-multiplicados
+            let q = d[(y * w + x) as usize];
+            let inv = 255 - a;
+            let mix = |sh: u32| ((((p >> sh) & 0xff) + (((q >> sh) & 0xff) * inv) / 255).min(255)) << sh;
+            d[(y * w + x) as usize] = mix(24) | mix(16) | mix(8) | mix(0);
+        }
+    }
+}
+
+impl Painel {
+    fn px(&self, v: f32) -> i32 {
+        (v * self.esc).round() as i32
+    }
+
+    fn h(&self, item: Item) -> f32 {
+        self.anim.iter().find(|(i, _)| *i == item).map(|(_, v)| *v).unwrap_or(0.0)
+    }
+
+    fn janela_animada(&self) -> (i32, u8) {
+        let k = suave(self.abriu.elapsed().as_secs_f32() / 0.18);
+        (((1.0 - k) * self.px(14.0) as f32) as i32 * if self.em_cima { -1 } else { 1 }, (k * 255.0) as u8)
+    }
+
+    fn mover(&self) {
+        let (d, a) = self.janela_animada();
+        Tela::mover(self.hwnd, self.pos.0, self.pos.1 + d, a);
+    }
+
+    fn desenhar(&mut self) {
+        let (larg, alt) = self.tam;
+        let mut t = match self.tela.take() {
+            Some(t) if t.w == larg && t.h == alt => t,
+            _ => Tela::nova(larg, alt),
+        };
+        let (desloc_janela, alfa) = self.janela_animada();
+        let desloc = 0; // quem desliza é a janela (o desenho fica parado = mais leve)
+        let fundo = misturar(self.cores.fundo, 0x202020, 0.6);
+        let raio = self.px(10.0) as f32;
+        let (x0, y0, x1, y1) = (SOMBRA as f32, (SOMBRA + desloc) as f32, (larg - SOMBRA) as f32, (alt - SOMBRA + desloc) as f32);
+        if self.base.is_empty() {
+            for s in (1..=SOMBRA).rev() {
+                let a = 0.1 * (1.0 - s as f32 / SOMBRA as f32).powi(2);
+                t.caixa(x0 - s as f32 * 0.5, y0 - s as f32 * 0.2, x1 + s as f32 * 0.5, y1 + s as f32 * 0.8, raio + s as f32, 0, a);
+            }
+            t.caixa(x0, y0, x1, y1, raio, fundo, 0.985);
+            self.base = t.pixels().to_vec();
+        } else {
+            t.copiar_de(&self.base);
+        }
+        self.areas.clear();
+        let base = RECT { left: SOMBRA, top: SOMBRA + desloc, right: larg - SOMBRA, bottom: alt - SOMBRA + desloc };
+        let largura = base.right - base.left;
+        if self.troca <= 0.001 {
+            self.tela_principal(&mut t, base, fundo);
+        } else if self.troca >= 0.999 {
+            self.tela_redes(&mut t, base, fundo);
+        } else {
+            // as duas telas deslizam de lado, recortadas na caixa do painel
+            let deslize = (suave(self.troca) * largura as f32) as i32;
+            let (mut a, mut b) = match self.transicao.take() {
+                Some(par) => par,
+                None => {
+                    let mut a = Tela::nova(larg, alt);
+                    self.tela_principal(&mut a, base, fundo);
+                    let mut b = Tela::nova(larg, alt);
+                    self.tela_redes(&mut b, base, fundo);
+                    (a, b)
+                }
+            };
+            self.areas.clear(); // durante o deslize, nada é clicável
+            colar_recortado(&mut t, &mut a, -deslize, base.left, base.right, base.top, base.bottom);
+            colar_recortado(&mut t, &mut b, largura - deslize, base.left, base.right, base.top, base.bottom);
+            self.transicao = Some((a, b));
+        }
+        if self.troca <= 0.001 || self.troca >= 0.999 {
+            self.transicao = None;
+        }
+        t.contorno(x0, y0, x1, y1, raio, misturar(fundo, 0xffffff, 0.13), 1.0);
+        t.mostrar(self.hwnd, self.pos.0, self.pos.1 + desloc_janela, alfa);
+        self.tela = Some(t);
+    }
+
+    fn tela_principal(&mut self, t: &mut Tela, b: RECT, fundo: u32) {
+        let m = self.px(16.0);
+        let gap = self.px(10.0);
+        let tw = (b.right - b.left - 2 * m - 2 * gap) / 3;
+        let th = self.px(46.0);
+        let tile = misturar(fundo, 0xffffff, 0.075);
+        let nome_wifi = if self.est.wifi == Some(false) { "Wi-Fi".to_string() } else if self.rede.wifi { self.rede.nome.clone() }
+                        else if self.rede.internet { "Cabo de rede".into() } else { "Sem internet".into() };
+        let mic_ligado = self.est.mic.map(|m| !m);
+        let tiles: [(Item, &str, String, Option<bool>); 6] = [
+            (Item::Wifi, icone_wifi(&self.rede, self.est.wifi), nome_wifi, self.est.wifi.or(Some(self.rede.wifi))),
+            (Item::Bluetooth, "\u{E702}", "Bluetooth".into(), self.est.bt),
+            (Item::Microfone, if mic_ligado == Some(false) { "\u{EC54}" } else { "\u{E720}" }, "Microfone".into(), mic_ligado),
+            (Item::Luz, "\u{E708}", "Luz noturna".into(), Some(self.est.luz)),
+            (Item::Economia, "\u{EBB5}", "Economia".into(), Some(self.est.eco)),
+            (Item::Orion, "\u{E99A}", "Orion".into(), Some(true)),
+        ];
+        let rotulo_h = self.px(22.0);
+        for (i, (item, ic, rotulo, ligado)) in tiles.iter().enumerate() {
+            let col = (i % 3) as i32;
+            let lin = (i / 3) as i32;
+            let x = b.left + m + col * (tw + gap);
+            let y = b.top + m + lin * (th + rotulo_h + gap);
+            let r = RECT { left: x, top: y, right: x + tw, bottom: y + th };
+            let on = *ligado == Some(true);
+            let h = self.h(*item);
+            let c = if on { misturar(self.cores.destaque, 0xffffff, 0.12 * h) } else { misturar(tile, 0xffffff, 0.06 * h) };
+            let cantos = self.px(6.0) as f32;
+            if *item == Item::Wifi && self.est.wifi != Some(false) {
+                // Wi-Fi: lado esquerdo liga/desliga, setinha da direita abre as redes
+                let corte = r.right - self.px(30.0);
+                t.caixa(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32, cantos, c, 1.0);
+                let hl = self.h(Item::WifiLista);
+                if hl > 0.01 {
+                    t.caixa(corte as f32, r.top as f32, r.right as f32, r.bottom as f32, cantos, 0xffffff, 0.1 * hl);
+                }
+                t.caixa(corte as f32, r.top as f32 + self.px(10.0) as f32, corte as f32 + 1.0, r.bottom as f32 - self.px(10.0) as f32, 0.0,
+                        if on { 0 } else { 0xffffff }, 0.18);
+                let frente = if on { 0x000000 } else { self.cores.texto };
+                t.texto(ic, self.icones, RECT { left: r.left, top: r.top, right: corte, bottom: r.bottom }, 1, frente, 1.0);
+                t.texto("\u{E76C}", self.icones_peq, RECT { left: corte, top: r.top, right: r.right, bottom: r.bottom }, 1, frente, 1.0);
+                self.areas.push((Item::WifiLista, RECT { left: corte, ..r }));
+                self.areas.push((*item, RECT { right: corte, ..r }));
+            } else {
+                t.caixa(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32, cantos, c, if ligado.is_none() { 0.5 } else { 1.0 });
+                if !on {
+                    t.contorno(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32, cantos, 0xffffff, 0.06);
+                }
+                let frente = if on { 0x000000 } else if ligado.is_none() { misturar(self.cores.texto, fundo, 0.5) } else { self.cores.texto };
+                t.texto(ic, self.icones, r, 1, frente, 1.0);
+                self.areas.push((*item, r));
+            }
+            let rr = RECT { left: r.left - self.px(4.0), top: r.bottom + self.px(2.0), right: r.right + self.px(4.0), bottom: r.bottom + rotulo_h };
+            t.texto(rotulo, self.fonte_peq, rr, 1, misturar(self.cores.texto, fundo, 0.1), 1.0);
+        }
+        // volume
+        let vy = b.top + m + 2 * (th + rotulo_h + gap) + self.px(10.0);
+        let ic_r = RECT { left: b.left + m - self.px(4.0), top: vy, right: b.left + m + self.px(30.0), bottom: vy + self.px(34.0) };
+        let hm = self.h(Item::Mudo);
+        if hm > 0.01 {
+            t.caixa(ic_r.left as f32, ic_r.top as f32, ic_r.right as f32, ic_r.bottom as f32, self.px(5.0) as f32, tile, hm);
+        }
+        t.texto(icone_volume(self.vol, self.mudo), self.icones, ic_r, 1, self.cores.texto, 1.0);
+        self.areas.push((Item::Mudo, ic_r));
+        let tx0 = b.left + m + self.px(42.0);
+        let tx1 = b.right - m - self.px(40.0);
+        let ty = vy + self.px(17.0);
+        self.trilho = RECT { left: tx0 - self.px(6.0), top: ty - self.px(14.0), right: tx1 + self.px(6.0), bottom: ty + self.px(14.0) };
+        let v = if self.mudo { 0.0 } else { self.vol };
+        let kx = tx0 as f32 + (tx1 - tx0) as f32 * v;
+        let fy = ty as f32;
+        t.caixa(tx0 as f32, fy - 2.0, tx1 as f32, fy + 2.0, 2.0, misturar(fundo, 0xffffff, 0.42), 1.0);
+        t.caixa(tx0 as f32, fy - 2.0, kx.max(tx0 as f32 + 1.0), fy + 2.0, 2.0, self.cores.destaque, 1.0);
+        let hv = self.h(Item::Volume).max(if self.arrastando { 1.0 } else { 0.0 });
+        let k = self.px(10.0) as f32;
+        t.caixa(kx - k, fy - k, kx + k, fy + k, k, 0x454545, 1.0);
+        t.contorno(kx - k, fy - k, kx + k, fy + k, k, 0xffffff, 0.08);
+        let k2 = self.px(5.0) as f32 + self.px(1.5) as f32 * hv;
+        t.caixa(kx - k2, fy - k2, kx + k2, fy + k2, k2, self.cores.destaque, 1.0);
+        t.texto(&format!("{}", (v * 100.0).round() as i32), self.fonte,
+                RECT { left: tx1 + self.px(8.0), top: vy, right: b.right - m, bottom: vy + self.px(34.0) }, 1, self.cores.texto, 1.0);
+        self.areas.push((Item::Volume, self.trilho));
+        // rodapé: bateria (ou aviso) e engrenagem
+        let ry = b.bottom - self.px(46.0);
+        let raio = self.px(10.0) as f32;
+        t.caixa(b.left as f32, ry as f32, b.right as f32, b.bottom as f32, raio, 0x000000, 0.18);
+        t.caixa(b.left as f32, ry as f32, b.right as f32, ry as f32 + raio, 0.0, fundo, 0.985);
+        t.caixa(b.left as f32, ry as f32, b.right as f32, ry as f32 + raio, 0.0, 0x000000, 0.18);
+        t.caixa(b.left as f32 + 1.0, ry as f32, b.right as f32 - 1.0, ry as f32 + 1.0, 0.0, misturar(fundo, 0xffffff, 0.1), 1.0);
+        let fr = RECT { left: b.left + m, top: ry, right: b.right - m - self.px(40.0), bottom: b.bottom };
+        if !self.aviso.is_empty() {
+            t.texto(&self.aviso, self.fonte_peq, fr, 0, misturar(self.cores.texto, fundo, 0.15), 1.0);
+        } else if let Some((pct, carregando)) = self.bat {
+            let ic = if carregando { "\u{EBB5}" } else { ["\u{EBA0}", "\u{EBA1}", "\u{EBA2}", "\u{EBA3}", "\u{EBA4}", "\u{EBA5}", "\u{EBA6}", "\u{EBA7}", "\u{EBA8}", "\u{EBA9}", "\u{EBAA}"][(pct as usize / 10).min(10)] };
+            t.texto(ic, self.icones, RECT { right: fr.left + self.px(24.0), ..fr }, 0, self.cores.texto, 1.0);
+            t.texto(&format!("{pct}%{}", if carregando { " · carregando" } else { "" }), self.fonte, RECT { left: fr.left + self.px(28.0), ..fr }, 0, self.cores.texto, 1.0);
+        } else if self.rede.wifi {
+            t.texto(&format!("Wi-Fi {}%", self.rede.sinal), self.fonte, fr, 0, misturar(self.cores.texto, fundo, 0.35), 1.0);
+        }
+        let eng = RECT { left: b.right - m - self.px(32.0), top: ry + self.px(7.0), right: b.right - m, bottom: b.bottom - self.px(7.0) };
+        let he = self.h(Item::Engrenagem);
+        if he > 0.01 {
+            t.caixa(eng.left as f32, eng.top as f32, eng.right as f32, eng.bottom as f32, self.px(5.0) as f32, tile, he);
+        }
+        t.texto("\u{E713}", self.icones, eng, 1, self.cores.texto, 1.0);
+        self.areas.push((Item::Engrenagem, eng));
+    }
+
+    fn tela_redes(&mut self, t: &mut Tela, b: RECT, fundo: u32) {
+        let m = self.px(14.0);
+        let tile = misturar(fundo, 0xffffff, 0.075);
+        // cabeçalho: voltar, título e chave liga/desliga
+        let vr = RECT { left: b.left + m - self.px(4.0), top: b.top + m - self.px(4.0), right: b.left + m + self.px(30.0), bottom: b.top + m + self.px(30.0) };
+        let hv = self.h(Item::Voltar);
+        if hv > 0.01 {
+            t.caixa(vr.left as f32, vr.top as f32, vr.right as f32, vr.bottom as f32, self.px(5.0) as f32, tile, hv);
+        }
+        t.texto("\u{E72B}", self.icones, vr, 1, self.cores.texto, 1.0);
+        self.areas.push((Item::Voltar, vr));
+        t.texto("Wi-Fi", self.fonte_titulo, RECT { left: vr.right + self.px(8.0), top: vr.top, right: b.right - m - self.px(60.0), bottom: vr.bottom }, 0, self.cores.texto, 1.0);
+        let ligado = self.est.wifi != Some(false);
+        let sw = RECT { left: b.right - m - self.px(42.0), top: vr.top + self.px(7.0), right: b.right - m, bottom: vr.bottom - self.px(7.0) };
+        let hh = (sw.bottom - sw.top) as f32;
+        if ligado {
+            t.caixa(sw.left as f32, sw.top as f32, sw.right as f32, sw.bottom as f32, hh / 2.0, self.cores.destaque, 1.0);
+            let r = hh / 2.0 - self.px(4.0) as f32;
+            let cx = sw.right as f32 - hh / 2.0;
+            t.caixa(cx - r, sw.top as f32 + hh / 2.0 - r, cx + r, sw.top as f32 + hh / 2.0 + r, r, 0x000000, 1.0);
+        } else {
+            t.contorno(sw.left as f32, sw.top as f32, sw.right as f32, sw.bottom as f32, hh / 2.0, self.cores.texto, 0.8);
+            let r = hh / 2.0 - self.px(5.0) as f32;
+            let cx = sw.left as f32 + hh / 2.0;
+            t.caixa(cx - r, sw.top as f32 + hh / 2.0 - r, cx + r, sw.top as f32 + hh / 2.0 + r, r, self.cores.texto, 0.9);
+        }
+        self.areas.push((Item::WifiChave, sw));
+        // barrinha "procurando" correndo embaixo do título
+        if self.est.carregando_redes && ligado {
+            let yb = (vr.bottom + self.px(4.0)) as f32;
+            let (bx0, bx1) = ((b.left + m) as f32, (b.right - m) as f32);
+            let larg_b = bx1 - bx0;
+            let fase = (self.abriu.elapsed().as_secs_f32() * 0.9).fract();
+            let c0 = bx0 + larg_b * (fase * 1.4 - 0.4);
+            let c1 = c0 + larg_b * 0.4;
+            t.caixa(bx0, yb, bx1, yb + 2.0, 1.0, misturar(fundo, 0xffffff, 0.08), 1.0);
+            if c1 > bx0 && c0 < bx1 {
+                t.caixa(c0.max(bx0), yb, c1.min(bx1), yb + 2.0, 1.0, self.cores.destaque, 1.0);
+            }
+        }
+        // lista
+        let mut y = vr.bottom + self.px(10.0);
+        let linha = self.px(44.0);
+        let fim = b.bottom - self.px(44.0);
+        let apagado = misturar(self.cores.texto, fundo, 0.35);
+        if !ligado {
+            t.texto("O Wi-Fi está desligado", self.fonte, RECT { left: b.left + m, top: y, right: b.right - m, bottom: y + linha }, 1, apagado, 1.0);
+        } else if self.est.redes.is_empty() {
+            let txt = if self.est.carregando_redes { "Procurando redes…" } else { "Nenhuma rede encontrada" };
+            t.texto(txt, self.fonte, RECT { left: b.left + m, top: y, right: b.right - m, bottom: y + linha }, 1, apagado, 1.0);
+        }
+        let redes = if ligado { self.est.redes.clone() } else { vec![] };
+        for (i, r) in redes.iter().enumerate() {
+            if y + linha > fim {
+                break;
+            }
+            // cada linha entra subindo um pouquinho, uma depois da outra
+            let ent = suave((self.redes_t.elapsed().as_secs_f32() - i as f32 * 0.03) / 0.2);
+            let sobe = ((1.0 - ent) * self.px(8.0) as f32) as i32;
+            let yl = y + sobe;
+            let rr = RECT { left: b.left + m - self.px(4.0), top: yl, right: b.right - m + self.px(4.0), bottom: yl + linha - self.px(2.0) };
+            let h = self.h(Item::Rede(i));
+            if r.conectada {
+                t.caixa(rr.left as f32, rr.top as f32, rr.right as f32, rr.bottom as f32, self.px(6.0) as f32, tile, ent);
+            }
+            if h > 0.01 {
+                t.caixa(rr.left as f32, rr.top as f32, rr.right as f32, rr.bottom as f32, self.px(6.0) as f32, 0xffffff, 0.06 * h);
+            }
+            t.texto(sinal(r.sinal), self.icones, RECT { left: rr.left + self.px(6.0), top: rr.top, right: rr.left + self.px(34.0), bottom: rr.bottom }, 1, self.cores.texto, ent);
+            let sub = if r.conectada { if h > 0.3 { "Conectada · clique para desconectar" } else { "Conectada" } }
+                      else if r.perfil.is_empty() { if r.protegida { "Protegida · precisa da senha" } else { "Aberta" } }
+                      else if h > 0.3 { "Clique para conectar" } else { "Salva" };
+            let tx = rr.left + self.px(42.0);
+            t.texto(&r.nome, self.fonte, RECT { left: tx, top: rr.top + self.px(4.0), right: rr.right - self.px(30.0), bottom: rr.top + linha / 2 + self.px(2.0) }, 0, self.cores.texto, ent);
+            t.texto(sub, self.fonte_peq, RECT { left: tx, top: rr.top + linha / 2 - self.px(2.0), right: rr.right - self.px(30.0), bottom: rr.bottom - self.px(2.0) }, 0,
+                    if r.conectada { self.cores.destaque } else { apagado }, ent);
+            if r.protegida {
+                t.texto("\u{E72E}", self.icones_peq, RECT { left: rr.right - self.px(30.0), top: rr.top, right: rr.right - self.px(6.0), bottom: rr.bottom }, 1, apagado, ent);
+            }
+            self.areas.push((Item::Rede(i), rr));
+            y += linha;
+        }
+        let ry = b.bottom - self.px(44.0);
+        t.caixa(b.left as f32 + 1.0, ry as f32, b.right as f32 - 1.0, ry as f32 + 1.0, 0.0, misturar(fundo, 0xffffff, 0.1), 1.0);
+        let mr = RECT { left: b.left + m, top: ry, right: b.right - m, bottom: b.bottom };
+        let hm = self.h(Item::MaisWifi);
+        t.texto("Mais configurações de Wi-Fi", self.fonte, mr, 0, misturar(self.cores.destaque, 0xffffff, 0.25 * hm), 1.0);
+        self.areas.push((Item::MaisWifi, RECT { right: mr.left + self.px(190.0), ..mr }));
+    }
+
+    fn item_em(&self, x: i32, y: i32) -> Option<Item> {
+        self.areas.iter().rev().find(|(_, r)| x >= r.left && x < r.right && y >= r.top && y < r.bottom).map(|(i, _)| *i)
+    }
+
+    fn volume_por_x(&mut self, x: i32) {
+        let t = self.trilho;
+        let (a, b) = (t.left + self.px(6.0), t.right - self.px(6.0));
+        let v = ((x - a) as f32 / (b - a).max(1) as f32).clamp(0.0, 1.0);
+        self.vol = v;
+        self.mudo = false;
+        sistema::definir_volume(v);
+    }
+
+    /// Um passo das animações. Devolve true enquanto algo se mexe.
+    fn passo(&mut self) -> (bool, bool) {
+        let dt = self.ultimo_quadro.elapsed().as_secs_f32().clamp(0.001, 0.05);
+        self.ultimo_quadro = Instant::now();
+        let k = |base: f32| 1.0 - (1.0 - base).powf(dt / 0.0156);
+        let janela = self.abriu.elapsed().as_secs_f32() < 0.2;
+        let mut falta = self.lista && (self.est.carregando_redes || self.redes_t.elapsed().as_secs_f32() < 0.6);
+        let alvo_t = if self.lista { 1.0 } else { 0.0 };
+        if (self.troca - alvo_t).abs() > 0.002 {
+            self.troca += (alvo_t - self.troca) * k(0.22);
+            falta = true;
+        } else if self.troca != alvo_t {
+            self.troca = alvo_t;
+            falta = true; // desenha o quadro final (senão a tela fica parada no meio do deslize)
+        }
+        let hover = self.hover;
+        let todos: Vec<Item> = self.areas.iter().map(|(i, _)| *i).collect();
+        for i in todos {
+            if !self.anim.iter().any(|(x, _)| *x == i) {
+                self.anim.push((i, 0.0));
+            }
+        }
+        for (i, v) in self.anim.iter_mut() {
+            let alvo = if hover == Some(*i) { 1.0 } else { 0.0 };
+            if (alvo - *v).abs() > 0.02 {
+                *v += (alvo - *v) * k(0.3);
+                falta = true;
+            } else if *v != alvo {
+                *v = alvo;
+                falta = true;
+            }
+        }
+        (falta, janela)
+    }
+}
+
+fn animar(hwnd: HWND) {
+    let novo = com(|p| {
+        let n = !p.animando;
+        if n {
+            p.animando = true;
+            p.ultimo_quadro = Instant::now();
+        }
+        n
+    }).unwrap_or(false);
+    if novo {
+        crate::tela::quadros_ligar(hwnd); // só liga quando começa (antes cada movimento do mouse "zerava" o relógio)
+    }
+}
+
+fn parar_animacao(hwnd: HWND) {
+    com(|p| p.animando = false);
+    crate::tela::quadros_desligar(hwnd);
+}
+
+/// Se algo der errado aqui dentro, o erro é anotado e a barra continua viva (não fecha sozinha).
+unsafe extern "system" fn proc_painel(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| proc_painel_dentro(hwnd, msg, wp, lp))) {
+        Ok(r) => r,
+        Err(_) => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+unsafe fn proc_painel_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == crate::tela::WM_QUADRO {
+        crate::tela::quadro_recebido(hwnd);
+        return proc_painel_dentro(hwnd, WM_TIMER, T_ANIM, 0);
+    }
+    let xy = || ((lp & 0xffff) as i16 as i32, ((lp >> 16) & 0xffff) as i16 as i32);
+    match msg {
+        WM_TIMER if wp == T_ANIM => {
+            let seguir = com(|p| {
+                let (conteudo, janela) = p.passo();
+                if conteudo {
+                    p.desenhar();
+                } else if janela {
+                    p.mover();
+                }
+                conteudo || janela
+            }).unwrap_or(false);
+            if !seguir {
+                parar_animacao(hwnd);
+            }
+            0
+        }
+        WM_TIMER if wp == T_ATUALIZA => {
+            // volume e rede mudam por fora (teclas de mídia, outro app): acompanha
+            let mudou = com(|p| {
+                let (v, m) = sistema::volume().unwrap_or((p.vol, p.mudo));
+                let r = sistema::rede();
+                let mud = (v - p.vol).abs() > 0.004 || m != p.mudo || r != p.rede;
+                if !p.arrastando {
+                    p.vol = v;
+                    p.mudo = m;
+                }
+                p.rede = r;
+                mud
+            }).unwrap_or(false);
+            if mudou {
+                com(|p| p.desenhar());
+            }
+            0
+        }
+        WM_TIMER if wp == T_REDES => {
+            KillTimer(hwnd, T_REDES);
+            let lista = com(|p| p.lista).unwrap_or(false);
+            ler_estado(hwnd, lista);
+            0
+        }
+        WM_REDES => {
+            let v = Box::from_raw(lp as *mut Vec<RedeWifi>);
+            com(|p| {
+                // só anima se mudou de verdade (rede nova, outra ordem...)
+                let antes: Vec<&str> = p.est.redes.iter().map(|r| r.nome.as_str()).collect();
+                let depois: Vec<&str> = v.iter().map(|r| r.nome.as_str()).collect();
+                if antes != depois {
+                    p.redes_t = Instant::now();
+                }
+                p.est.redes = *v;
+                p.transicao = None;
+            });
+            animar(hwnd);
+            0
+        }
+        WM_BUSCA_FIM => {
+            com(|p| p.est.carregando_redes = false);
+            animar(hwnd);
+            0
+        }
+        WM_ESTADO => {
+            let e = Box::from_raw(lp as *mut Estado);
+            let com_redes = wp != 0;
+            com(|p| {
+                let redes = if com_redes { e.redes.clone() } else { p.est.redes.clone() };
+                let carregando = p.est.carregando_redes;
+                p.est = Estado { redes, carregando_redes: carregando, ..*e };
+                p.transicao = None;
+                p.desenhar();
+            });
+            0
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = xy();
+            com(|p| {
+                if p.arrastando {
+                    p.volume_por_x(x);
+                    p.desenhar();
+                }
+                let novo = p.item_em(x, y);
+                if novo != p.hover {
+                    p.hover = novo;
+                    let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                    TrackMouseEvent(&mut t);
+                }
+            });
+            animar(hwnd);
+            0
+        }
+        0x02A3 => {
+            com(|p| p.hover = None);
+            animar(hwnd);
+            0
+        }
+        WM_LBUTTONDOWN => {
+            let (x, y) = xy();
+            let no_trilho = com(|p| {
+                if p.item_em(x, y) == Some(Item::Volume) {
+                    p.arrastando = true;
+                    p.volume_por_x(x);
+                    p.desenhar();
+                    true
+                } else {
+                    false
+                }
+            }).unwrap_or(false);
+            if no_trilho {
+                SetCapture(hwnd);
+            }
+            0
+        }
+        WM_LBUTTONUP => {
+            let (x, y) = xy();
+            let (item, estava_arrastando, atalho) = com(|p| {
+                let a = p.arrastando;
+                p.arrastando = false;
+                (p.item_em(x, y), a, p.atalho_orion.clone())
+            }).unwrap_or((None, false, vec![]));
+            ReleaseCapture();
+            if estava_arrastando {
+                com(|p| p.desenhar());
+                return 0;
+            }
+            let aviso = |t: String| { com(|p| { p.aviso = t; p.desenhar(); }); };
+            match item {
+                Some(Item::Wifi) | Some(Item::WifiChave) => {
+                    // liga/desliga aqui mesmo (sem abrir as configurações)
+                    let ligar = com(|p| p.est.wifi == Some(false)).unwrap_or(true);
+                    com(|p| p.est.wifi = Some(ligar));
+                    aviso(if ligar { "Ligando o Wi-Fi…".into() } else { "Wi-Fi desligado".into() });
+                    let h = hwnd as isize;
+                    std::thread::spawn(move || {
+                        sistema::iniciar_com();
+                        let ok = sistema::definir_radio(true, ligar);
+                        if !ok {
+                            abrir("ms-availablenetworks:"); // o Windows não deixou: último recurso
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(1500));
+                        unsafe { PostMessageW(h as HWND, WM_TIMER, T_REDES, 0) };
+                    });
+                }
+                Some(Item::WifiLista) => {
+                    // abre na hora com a lista que já temos; a busca nova roda por trás e atualiza sozinha
+                    com(|p| { p.lista = true; p.est.carregando_redes = true; p.hover = None; p.redes_t = Instant::now(); p.transicao = None; });
+                    let h = hwnd as isize;
+                    std::thread::spawn(move || {
+                        sistema::procurar_redes();
+                        for espera in [1200u64, 1500, 1300] {
+                            std::thread::sleep(std::time::Duration::from_millis(espera));
+                            let v = Box::new(sistema::redes_wifi());
+                            unsafe { PostMessageW(h as HWND, WM_REDES, 0, Box::into_raw(v) as isize) };
+                        }
+                        unsafe { PostMessageW(h as HWND, WM_BUSCA_FIM, 0, 0) };
+                    });
+                    animar(hwnd);
+                }
+                Some(Item::Voltar) => {
+                    com(|p| { p.lista = false; p.hover = None; });
+                    animar(hwnd);
+                }
+                Some(Item::Rede(i)) => {
+                    let rede = com(|p| p.est.redes.get(i).cloned()).flatten();
+                    if let Some(r) = rede {
+                        if r.conectada {
+                            sistema::desconectar_wifi();
+                            aviso(format!("Desconectado de {}", r.nome));
+                        } else if !r.perfil.is_empty() {
+                            let ok = sistema::conectar_wifi(&r.perfil);
+                            aviso(if ok { format!("Conectando em {}…", r.nome) } else { format!("Não consegui conectar em {}", r.nome) });
+                        } else {
+                            // rede nova: precisa digitar a senha, e isso o Windows faz com segurança
+                            DestroyWindow(hwnd);
+                            abrir("ms-availablenetworks:");
+                            return 0;
+                        }
+                        SetTimer(hwnd, T_REDES, 2500, None);
+                    }
+                }
+                Some(Item::MaisWifi) => {
+                    DestroyWindow(hwnd);
+                    abrir("ms-settings:network-wifi");
+                }
+                Some(Item::Bluetooth) => {
+                    match com(|p| p.est.bt).flatten() {
+                        None => aviso("Este PC não tem Bluetooth (ou está desativado no Windows)".into()),
+                        Some(lig) => {
+                            com(|p| p.est.bt = Some(!lig));
+                            aviso(if lig { "Bluetooth desligado".into() } else { "Bluetooth ligado".into() });
+                            let h = hwnd as isize;
+                            std::thread::spawn(move || {
+                                sistema::iniciar_com();
+                                sistema::definir_radio(false, !lig);
+                                std::thread::sleep(std::time::Duration::from_millis(800));
+                                unsafe { PostMessageW(h as HWND, WM_TIMER, T_REDES, 0) };
+                            });
+                        }
+                    }
+                }
+                Some(Item::Microfone) => {
+                    sistema::alternar_microfone();
+                    let m = sistema::microfone_mudo();
+                    com(|p| p.est.mic = m);
+                    aviso(match m { Some(true) => "Microfone mudo".into(), Some(false) => "Microfone ligado".into(), None => "Nenhum microfone encontrado".into() });
+                }
+                Some(Item::Luz) => {
+                    let lig = !sistema::luz_noturna();
+                    sistema::definir_luz_noturna(lig);
+                    com(|p| p.est.luz = lig);
+                    aviso(if lig { "Luz noturna ligada (cores mais quentes)".into() } else { "Luz noturna desligada".into() });
+                }
+                Some(Item::Economia) => {
+                    sistema::alternar_economia();
+                    let e = sistema::economia();
+                    com(|p| p.est.eco = e);
+                    aviso(if e { "Economia de energia ligada".into() } else { "Economia de energia desligada".into() });
+                }
+                Some(Item::Engrenagem) => {
+                    DestroyWindow(hwnd);
+                    abrir("ms-settings:");
+                }
+                Some(Item::Orion) => {
+                    DestroyWindow(hwnd);
+                    if !atalho.is_empty() {
+                        crate::apertar(&atalho);
+                    }
+                }
+                Some(Item::Mudo) => {
+                    sistema::alternar_mudo();
+                    com(|p| { p.mudo = !p.mudo; p.desenhar(); });
+                }
+                _ => {}
+            }
+            0
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wp >> 16) & 0xffff) as i16 as i32;
+            com(|p| {
+                let v = (p.vol + if delta > 0 { 0.02 } else { -0.02 }).clamp(0.0, 1.0);
+                p.vol = v;
+                p.mudo = false;
+                sistema::definir_volume(v);
+                p.desenhar();
+            });
+            0
+        }
+        WM_KEYDOWN => {
+            if wp as u16 == VK_ESCAPE {
+                DestroyWindow(hwnd);
+            }
+            0
+        }
+        WM_ACTIVATE => {
+            if (wp & 0xffff) == 0 {
+                DestroyWindow(hwnd); // clicou fora: fecha, igual ao Windows
+            }
+            0
+        }
+        WM_DESTROY => {
+            parar_animacao(hwnd);
+            PAINEL.with(|c| {
+                let Ok(mut g) = c.try_borrow_mut() else { return };
+                if let Some(p) = g.take() {
+                    for f in [p.fonte, p.fonte_peq, p.fonte_titulo, p.icones, p.icones_peq] {
+                        DeleteObject(f);
+                    }
+                }
+            });
+            FECHOU.with(|f| *f.borrow_mut() = Some(Instant::now()));
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}

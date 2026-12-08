@@ -1,0 +1,514 @@
+//! Menu de contexto próprio (botão direito), no estilo do Windows 11: cantos arredondados, sombra,
+//! ícones, marcadores, submenus e animação de abrir. Funciona como o TrackPopupMenu: espera a escolha
+//! e devolve o número do item (0 = nada).
+
+use crate::tela::{self, Tela};
+use crate::w;
+use std::cell::RefCell;
+use std::time::Instant;
+use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+#[derive(Clone)]
+pub struct Item {
+    pub id: usize,
+    pub texto: String,
+    pub glifo: &'static str,
+    pub marcado: Option<bool>, // Some(true) = ✓ ligado
+    pub ativo: bool,
+    pub sub: Vec<Item>,
+    pub perigo: bool,          // vermelho (fechar, apagar...)
+}
+
+impl Item {
+    pub fn novo(id: usize, texto: &str, glifo: &'static str) -> Item {
+        Item { id, texto: texto.into(), glifo, marcado: None, ativo: true, sub: vec![], perigo: false }
+    }
+    pub fn marca(id: usize, texto: &str, ligado: bool) -> Item {
+        Item { marcado: Some(ligado), ..Item::novo(id, texto, "") }
+    }
+    pub fn sub(texto: &str, glifo: &'static str, itens: Vec<Item>) -> Item {
+        Item { sub: itens, ..Item::novo(0, texto, glifo) }
+    }
+    pub fn separador() -> Item {
+        Item::novo(usize::MAX, "", "")
+    }
+    pub fn perigoso(mut self) -> Item {
+        self.perigo = true;
+        self
+    }
+    #[allow(dead_code)]
+    pub fn desligado(mut self) -> Item {
+        self.ativo = false;
+        self
+    }
+    fn e_sep(&self) -> bool {
+        self.id == usize::MAX
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Estilo {
+    pub fundo: u32,
+    pub destaque: u32,
+    pub texto: u32,
+    pub esc: f32,
+}
+
+struct Menu {
+    hwnd: HWND,
+    itens: Vec<Item>,
+    areas: Vec<RECT>,
+    hover: Option<usize>,
+    hover_anim: Vec<f32>,
+    abriu: Instant,
+    pos: (i32, i32),
+    tam: (i32, i32),
+    filho: Option<usize>, // índice do submenu aberto
+    nivel: usize,
+    base: Vec<u32>,
+    ultimo_quadro: Instant,
+}
+
+thread_local! {
+    static PILHA: RefCell<Vec<Menu>> = const { RefCell::new(Vec::new()) };
+    static ESTILO: RefCell<Option<Estilo>> = const { RefCell::new(None) };
+    static ESCOLHA: RefCell<Option<usize>> = const { RefCell::new(None) };
+    static FIM: RefCell<bool> = const { RefCell::new(false) };
+    static FONTES: RefCell<(HFONT, HFONT, HFONT)> = const { RefCell::new((0, 0, 0)) };
+}
+
+const SOMBRA: i32 = 14; // espaço em volta para a sombra suave
+
+fn px(v: f32) -> i32 {
+    let e = ESTILO.with(|e| e.borrow().map(|s| s.esc).unwrap_or(1.0));
+    (v * e).round() as i32
+}
+
+fn medidas(itens: &[Item]) -> (i32, i32, Vec<RECT>) {
+    let (fonte, _, _) = FONTES.with(|f| *f.borrow());
+    let mut larg = px(200.0);
+    for it in itens {
+        let (tw, _) = tela::medir(&it.texto, fonte);
+        larg = larg.max(tw + px(96.0));
+    }
+    let larg = larg.min(px(420.0));
+    let mut y = px(4.0) + SOMBRA;
+    let mut areas = vec![];
+    for it in itens {
+        let h = if it.e_sep() { px(9.0) } else { px(34.0) };
+        areas.push(RECT { left: SOMBRA + px(4.0), top: y, right: SOMBRA + larg - px(4.0), bottom: y + h });
+        y += h;
+    }
+    (larg + 2 * SOMBRA, y + px(4.0) + SOMBRA, areas)
+}
+
+/// Mostra o menu no ponto (x, y da tela) e espera a escolha. Devolve 0 se fechou sem escolher.
+pub fn mostrar(dono: HWND, itens: Vec<Item>, x: i32, y: i32, estilo: Estilo) -> usize {
+    if itens.is_empty() {
+        return 0;
+    }
+    ESTILO.with(|e| *e.borrow_mut() = Some(estilo));
+    ESCOLHA.with(|e| *e.borrow_mut() = None);
+    FIM.with(|f| *f.borrow_mut() = false);
+    unsafe {
+        let ui = w("Segoe UI");
+        let mut face = w("Segoe Fluent Icons");
+        // sem a fonte do Windows 11, usa a do Windows 10
+        {
+            let dc = GetDC(0);
+            let f = CreateFontW(-16, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, face.as_ptr());
+            let ant = SelectObject(dc, f);
+            let mut buf = [0u16; 64];
+            let n = GetTextFaceW(dc, 64, buf.as_mut_ptr());
+            SelectObject(dc, ant);
+            DeleteObject(f);
+            ReleaseDC(0, dc);
+            if !String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize]).eq_ignore_ascii_case("Segoe Fluent Icons") {
+                face = w("Segoe MDL2 Assets");
+            }
+        }
+        let q = ANTIALIASED_QUALITY as u32;
+        FONTES.with(|f| {
+            *f.borrow_mut() = (
+                CreateFontW(-px(12.5), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, q, 0, ui.as_ptr()),
+                CreateFontW(-px(14.0), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, q, 0, face.as_ptr()),
+                CreateFontW(-px(10.0), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, q, 0, face.as_ptr()),
+            )
+        });
+        let inst = GetModuleHandleW(std::ptr::null());
+        let classe = w("OrionContexto");
+        let wc = WNDCLASSW {
+            style: 0,
+            lpfnWndProc: Some(proc_menu),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: inst,
+            hIcon: 0,
+            hCursor: LoadCursorW(0, IDC_ARROW),
+            hbrBackground: 0,
+            lpszMenuName: std::ptr::null(),
+            lpszClassName: classe.as_ptr(),
+        };
+        RegisterClassW(&wc);
+        abrir_nivel(itens, x, y, 0, None);
+        // espera a escolha (como um menu normal do Windows)
+        let mut msg: MSG = std::mem::zeroed();
+        let mut saiu = false;
+        while !FIM.with(|f| *f.borrow()) {
+            let r = GetMessageW(&mut msg, 0, 0, 0);
+            if r <= 0 {
+                saiu = true; // pediram para fechar o programa no meio do menu
+                break;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        let escolha = ESCOLHA.with(|e| e.borrow_mut().take());
+        fechar_tudo();
+        if saiu {
+            PostQuitMessage(msg.wParam as i32); // devolve o "fechar" para o laço principal
+        }
+        ESCOLHA.with(|e| *e.borrow_mut() = escolha);
+        FONTES.with(|f| {
+            let (a, b, c) = *f.borrow();
+            DeleteObject(a);
+            DeleteObject(b);
+            DeleteObject(c);
+        });
+        let _ = dono;
+    }
+    ESCOLHA.with(|e| e.borrow_mut().take()).unwrap_or(0)
+}
+
+fn abrir_nivel(itens: Vec<Item>, x: i32, y: i32, nivel: usize, lado: Option<RECT>) {
+    let (larg, alt, areas) = medidas(&itens);
+    unsafe {
+        let mon = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        GetMonitorInfoW(mon, &mut mi);
+        let t = mi.rcWork;
+        let (mut px0, mut py0) = (x - SOMBRA, y - SOMBRA);
+        if let Some(r) = lado {
+            // submenu: ao lado do item (ou do outro lado, se não couber)
+            px0 = r.right - SOMBRA + 2;
+            py0 = r.top - SOMBRA - px(4.0);
+            if px0 + larg > t.right {
+                px0 = r.left - larg + SOMBRA - 2;
+            }
+        } else {
+            if px0 + larg > t.right {
+                px0 = x - larg + SOMBRA;
+            }
+            if py0 + alt > t.bottom {
+                py0 = y - alt + SOMBRA; // abre para cima (barra embaixo)
+            }
+        }
+        px0 = px0.clamp(t.left - SOMBRA, t.right - larg + SOMBRA);
+        py0 = py0.clamp(t.top - SOMBRA, t.bottom - alt + SOMBRA);
+        let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED, w("OrionContexto").as_ptr(),
+                                   w("Menu").as_ptr(), WS_POPUP, px0, py0, larg, alt, 0, 0,
+                                   GetModuleHandleW(std::ptr::null()), std::ptr::null());
+        if hwnd == 0 {
+            return;
+        }
+        let n = itens.len();
+        PILHA.with(|p| p.borrow_mut().push(Menu { hwnd, itens, areas, hover: None, hover_anim: vec![0.0; n], abriu: Instant::now(),
+                                                pos: (px0, py0), tam: (larg, alt), filho: None, nivel, base: vec![],
+                                                ultimo_quadro: Instant::now() }));
+        desenhar(hwnd);
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        if nivel == 0 {
+            SetForegroundWindow(hwnd);
+            SetTimer(hwnd, 2, 20, None); // clique fora do menu fecha (mesmo se o Windows não deixar pegar o foco)
+        }
+        tela::quadros_ligar(hwnd);
+    }
+}
+
+fn fechar_tudo() {
+    let hs: Vec<HWND> = PILHA.with(|p| p.borrow_mut().drain(..).map(|m| m.hwnd).collect());
+    for h in hs {
+        unsafe { DestroyWindow(h) };
+    }
+}
+
+fn fechar_acima(nivel: usize) {
+    let hs: Vec<HWND> = PILHA.with(|p| {
+        let mut p = p.borrow_mut();
+        let mut v = vec![];
+        while p.len() > nivel + 1 {
+            v.push(p.pop().unwrap().hwnd);
+        }
+        if let Some(m) = p.get_mut(nivel) {
+            m.filho = None;
+        }
+        v
+    });
+    for h in hs {
+        unsafe { DestroyWindow(h) };
+    }
+}
+
+fn terminar(escolha: Option<usize>) {
+    // a primeira decisão vale: ao fechar, o menu perde o foco e isso não pode apagar o que você clicou
+    if FIM.with(|f| *f.borrow()) {
+        return;
+    }
+    ESCOLHA.with(|e| *e.borrow_mut() = escolha);
+    FIM.with(|f| *f.borrow_mut() = true);
+    unsafe { PostMessageW(0, WM_NULL, 0, 0) };
+}
+
+fn indice(hwnd: HWND) -> Option<usize> {
+    PILHA.with(|p| p.borrow().iter().position(|m| m.hwnd == hwnd))
+}
+
+fn desenhar(hwnd: HWND) {
+    let Some(i) = indice(hwnd) else { return };
+    let Some(est) = ESTILO.with(|e| *e.borrow()) else { return };
+    let (fonte, fonte_ic, fonte_peq) = FONTES.with(|f| *f.borrow());
+    // desenha com a lista emprestada, mas entrega para a janela DEPOIS de devolver
+    // (entregar mexe na janela, e o Windows chama o proc_menu na hora, que também olha a lista)
+    let pronto = PILHA.with(|p| {
+        let mut p = p.borrow_mut();
+        let m = &mut p[i];
+        let (larg, alt) = m.tam;
+        let mut t = Tela::nova(larg, alt);
+        let k = (m.abriu.elapsed().as_secs_f32() / 0.14).min(1.0);
+        let suave = 1.0 - (1.0 - k).powi(3);
+        let desce_janela = ((1.0 - suave) * px(8.0) as f32) as i32; // entra deslizando um pouquinho
+        let desce = 0;
+        let fundo = crate::misturar(est.fundo, 0x2b2b2b, 0.55);
+        let raio = px(8.0) as f32;
+        let (x0, y0, x1, y1) = (SOMBRA as f32, (SOMBRA + desce) as f32, (larg - SOMBRA) as f32, (alt - SOMBRA + desce) as f32);
+        if m.base.is_empty() {
+            // sombra suave (várias camadas bem transparentes): desenhada uma vez só
+            for s in (1..=SOMBRA).rev() {
+                let a = 0.035 * (1.0 - s as f32 / SOMBRA as f32).powi(2) * 3.0;
+                t.caixa(x0 - s as f32 * 0.6, y0 - s as f32 * 0.3, x1 + s as f32 * 0.6, y1 + s as f32 * 0.9, raio + s as f32, 0, a);
+            }
+            t.caixa(x0, y0, x1, y1, raio, fundo, 0.98);
+            t.contorno(x0, y0, x1, y1, raio, crate::misturar(fundo, 0xffffff, 0.14), 1.0);
+            m.base = t.pixels().to_vec();
+        } else {
+            t.copiar_de(&m.base);
+        }
+        for (j, it) in m.itens.iter().enumerate() {
+            let mut r = m.areas[j];
+            r.top += desce;
+            r.bottom += desce;
+            if it.e_sep() {
+                let yy = ((r.top + r.bottom) / 2) as f32;
+                t.caixa(r.left as f32 + px(8.0) as f32, yy, r.right as f32 - px(8.0) as f32, yy + 1.0, 0.0, crate::misturar(fundo, 0xffffff, 0.12), 1.0);
+                continue;
+            }
+            let h = m.hover_anim[j];
+            if h > 0.01 && it.ativo {
+                t.caixa(r.left as f32, r.top as f32 + 1.0, r.right as f32, r.bottom as f32 - 1.0, px(4.0) as f32,
+                        crate::misturar(fundo, 0xffffff, 0.09), h);
+                // barrinha da cor de destaque à esquerda (igual ao Windows 11)
+                let bh = (r.bottom - r.top) as f32 * 0.45 * h;
+                let cy = (r.top + r.bottom) as f32 / 2.0;
+                t.caixa(r.left as f32 + 1.0, cy - bh / 2.0, r.left as f32 + 1.0 + px(3.0) as f32, cy + bh / 2.0, px(2.0) as f32, est.destaque, h);
+            }
+            let cor = if !it.ativo { crate::misturar(est.texto, fundo, 0.55) } else if it.perigo { 0x6b6bff } else { est.texto };
+            let ic = RECT { left: r.left + px(8.0), top: r.top, right: r.left + px(34.0), bottom: r.bottom };
+            match it.marcado {
+                Some(true) => { t.texto("\u{E73E}", fonte_ic, ic, 1, est.destaque, 1.0); }
+                Some(false) => {}
+                None => { if !it.glifo.is_empty() { t.texto(it.glifo, fonte_ic, ic, 1, cor, 1.0); } }
+            }
+            let rt = RECT { left: r.left + px(40.0), top: r.top, right: r.right - px(28.0), bottom: r.bottom };
+            t.texto(&it.texto, fonte, rt, 0, cor, 1.0);
+            if !it.sub.is_empty() {
+                let rs = RECT { left: r.right - px(28.0), top: r.top, right: r.right - px(6.0), bottom: r.bottom };
+                t.texto("\u{E76C}", fonte_peq, rs, 1, crate::misturar(cor, fundo, 0.3), 1.0);
+            }
+        }
+        (t, m.pos.0, m.pos.1 + desce_janela, (suave * 255.0) as u8)
+    });
+    let (t, x, y, a) = pronto;
+    t.mostrar(hwnd, x, y, a);
+}
+
+fn item_em(hwnd: HWND, x: i32, y: i32) -> Option<usize> {
+    let i = indice(hwnd)?;
+    PILHA.with(|p| {
+        let p = p.borrow();
+        p[i].areas.iter().position(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+            .filter(|&j| !p[i].itens[j].e_sep())
+    })
+}
+
+fn abrir_sub(hwnd: HWND, j: usize) {
+    let Some(i) = indice(hwnd) else { return };
+    let dados = PILHA.with(|p| {
+        let p = p.borrow();
+        let m = &p[i];
+        if m.filho == Some(j) || m.itens[j].sub.is_empty() || !m.itens[j].ativo {
+            return None;
+        }
+        let r = m.areas[j];
+        Some((m.itens[j].sub.clone(), RECT { left: m.pos.0 + r.left, top: m.pos.1 + r.top, right: m.pos.0 + r.right, bottom: m.pos.1 + r.bottom }, m.nivel))
+    });
+    if let Some((sub, r, nivel)) = dados {
+        fechar_acima(nivel);
+        PILHA.with(|p| {
+            if let Some(m) = p.borrow_mut().get_mut(nivel) {
+                m.filho = Some(j);
+            }
+        });
+        abrir_nivel(sub, r.right, r.top, nivel + 1, Some(r));
+    }
+}
+
+/// Se algo der errado aqui dentro, o erro é anotado e a barra continua viva (não fecha sozinha).
+unsafe extern "system" fn proc_menu(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| proc_menu_dentro(hwnd, msg, wp, lp))) {
+        Ok(r) => r,
+        Err(_) => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+unsafe fn proc_menu_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == tela::WM_QUADRO {
+        tela::quadro_recebido(hwnd);
+        return proc_menu_dentro(hwnd, WM_TIMER, 1, 0);
+    }
+    let xy = || ((lp & 0xffff) as i16 as i32, ((lp >> 16) & 0xffff) as i16 as i32);
+    match msg {
+        WM_TIMER if wp == 2 => {
+            let apertado = (GetAsyncKeyState(VK_LBUTTON as i32) as u16 & 0x8000 != 0)
+                || (GetAsyncKeyState(VK_RBUTTON as i32) as u16 & 0x8000 != 0)
+                || (GetAsyncKeyState(VK_MBUTTON as i32) as u16 & 0x8000 != 0);
+            if apertado {
+                let mut p = POINT { x: 0, y: 0 };
+                GetCursorPos(&mut p);
+                clique_fora(p.x, p.y);
+            }
+            0
+        }
+        WM_TIMER => {
+            // anima abrir e o hover (para quando tudo chegou)
+            let continuar = indice(hwnd).map(|i| PILHA.with(|p| {
+                let mut p = p.borrow_mut();
+                let m = &mut p[i];
+                let dt = m.ultimo_quadro.elapsed().as_secs_f32().clamp(0.001, 0.05);
+                m.ultimo_quadro = Instant::now();
+                let kk = 1.0 - (1.0f32 - 0.35).powf(dt / 0.0156);
+                let mut falta = false;
+                for (j, h) in m.hover_anim.iter_mut().enumerate() {
+                    let alvo = if m.hover == Some(j) || m.filho == Some(j) { 1.0 } else { 0.0 };
+                    if (alvo - *h).abs() > 0.02 {
+                        *h += (alvo - *h) * kk;
+                        falta = true;
+                    } else {
+                        *h = alvo;
+                    }
+                }
+                falta
+            })).unwrap_or(false);
+            let abrindo = indice(hwnd).map(|i| PILHA.with(|p| p.borrow()[i].abriu.elapsed().as_secs_f32() < 0.16)).unwrap_or(false);
+            if continuar {
+                desenhar(hwnd);
+            } else if abrindo {
+                // abrindo: só move/clareia a janela, sem redesenhar
+                if let Some(i) = indice(hwnd) {
+                    let (x, y, a) = PILHA.with(|p| {
+                        let p = p.borrow();
+                        let m = &p[i];
+                        let k = (m.abriu.elapsed().as_secs_f32() / 0.14).min(1.0);
+                        let suave = 1.0 - (1.0 - k).powi(3);
+                        (m.pos.0, m.pos.1 + ((1.0 - suave) * px(8.0) as f32) as i32, (suave * 255.0) as u8)
+                    });
+                    Tela::mover(hwnd, x, y, a);
+                }
+            }
+            if !continuar && !abrindo {
+                tela::quadros_desligar(hwnd);
+                desenhar(hwnd); // quadro final certinho
+            }
+            0
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = xy();
+            let novo = item_em(hwnd, x, y);
+            let mudou = indice(hwnd).map(|i| PILHA.with(|p| {
+                let mut p = p.borrow_mut();
+                let m = &mut p[i];
+                let mm = m.hover != novo;
+                m.hover = novo;
+                mm
+            })).unwrap_or(false);
+            if mudou {
+                let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                TrackMouseEvent(&mut t);
+                tela::quadros_ligar(hwnd);
+                if let Some(j) = novo {
+                    abrir_sub(hwnd, j);
+                }
+            }
+            0
+        }
+        0x02A3 => {
+            if let Some(i) = indice(hwnd) {
+                PILHA.with(|p| p.borrow_mut()[i].hover = None);
+            }
+            tela::quadros_ligar(hwnd);
+            0
+        }
+        WM_LBUTTONUP | WM_RBUTTONUP => {
+            let (x, y) = xy();
+            if let Some(j) = item_em(hwnd, x, y) {
+                let (id, ativo, tem_sub) = indice(hwnd).map(|i| PILHA.with(|p| {
+                    let p = p.borrow();
+                    let it = &p[i].itens[j];
+                    (it.id, it.ativo, !it.sub.is_empty())
+                })).unwrap_or((0, false, false));
+                if tem_sub {
+                    abrir_sub(hwnd, j);
+                } else if ativo && id != 0 {
+                    terminar(Some(id));
+                }
+            }
+            0
+        }
+        WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
+        WM_KEYDOWN => {
+            if wp as u16 == VK_ESCAPE {
+                terminar(None);
+            }
+            0
+        }
+        WM_ACTIVATE => {
+            if (wp & 0xffff) == 0 {
+                // perdeu o foco: só fecha se não foi para um submenu nosso
+                let outro = lp as HWND;
+                if indice(outro).is_none() {
+                    terminar(None);
+                }
+            }
+            0
+        }
+        WM_ACTIVATEAPP => {
+            if wp == 0 {
+                terminar(None);
+            }
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+/// Clique fora do menu fecha (o menu não pega o mouse do resto da tela).
+pub fn clique_fora(x: i32, y: i32) {
+    let dentro = PILHA.with(|p| p.borrow().iter().any(|m| x >= m.pos.0 && x < m.pos.0 + m.tam.0 && y >= m.pos.1 && y < m.pos.1 + m.tam.1));
+    if !dentro {
+        terminar(None);
+    }
+}
