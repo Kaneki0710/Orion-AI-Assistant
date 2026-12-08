@@ -17,7 +17,7 @@ from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
 RAIZ = AQUI.parent                       # pasta do repositório / do Orion
-INCLUIR = ["app", "barra", "ferramentas", "Orion.exe", "LEIA-ME.md"]
+INCLUIR = ["app", "barra", "ferramentas", "plugins", "Orion.exe", "LEIA-ME.md"]
 PULAR = {"__pycache__", "dados", "_versao_antiga", "src", "target", ".cargo", ".ruff_cache"}
 
 
