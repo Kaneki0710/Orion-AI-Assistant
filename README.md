@@ -5,7 +5,7 @@
 **Assistente de voz para Windows, em português, no estilo Jarvis.**<br>
 Você diz **"Hey Orion"**, uma galáxia aparece acima da barra de tarefas e ele faz o que você pedir no seu PC.
 
-![Versão](https://img.shields.io/badge/versão-0.4.2--alpha-8fd3ff?style=flat-square)
+![Versão](https://img.shields.io/badge/versão-0.5.0--alpha-8fd3ff?style=flat-square)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?style=flat-square&logo=windows&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3-3776ab?style=flat-square&logo=python&logoColor=white)
 ![IA grátis](https://img.shields.io/badge/IA-grátis%20(Groq)-f55036?style=flat-square)
@@ -17,7 +17,7 @@ Você diz **"Hey Orion"**, uma galáxia aparece acima da barra de tarefas e ele 
 </div>
 
 > [!NOTE]
-> **Versão Alpha (0.4.2-alpha):** em testes, pode ter bugs. Veja o que mudou no [CHANGELOG](CHANGELOG.md).
+> **Versão Alpha (0.5.0-alpha):** em testes, pode ter bugs. Veja o que mudou no [CHANGELOG](CHANGELOG.md).
 
 ---
 
@@ -182,13 +182,14 @@ Orion.exe       abre o Orion (com ele aberto, abre as Configurações)
 app/            o programa (Python)
 dados/          SUAS coisas: chaves, memória, configurações e log (nunca vai para o Git)
 ferramentas/    parar o Orion, modo terminal, reinstalar dependências
+barra/          código-fonte da barra de tarefas e do menu Iniciar (Rust)
 launcher/       código-fonte do Orion.exe
 instalador/     código-fonte do instalador
 ```
 
 ## 🧰 Feito com
 
-Python · tkinter · [Vosk](https://alphacephei.com/vosk/) · [Groq](https://groq.com) · Google Gemini · edge-tts · Open-Meteo · pystray
+Python · Rust · tkinter · [Vosk](https://alphacephei.com/vosk/) · [Groq](https://groq.com) · Google Gemini · edge-tts · Open-Meteo · pystray
 
 ---
 

@@ -17,3 +17,8 @@ __pycache__/
 # Builds
 *.zip
 /Orion.exe
+
+# Barra (Rust): compilação e logs
+barra/target/
+barra/*.exe
+*.log

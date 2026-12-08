@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.5.0-alpha (08/12/2026)
+**Novidades**
+- 🧭 **Barra de tarefas do Orion** (opcional, feita em Rust): substitui a do Windows, com o orb do Orion dentro dela, apps fixados, arrastar para reordenar, modo flutuante, efeito vidro e estilos Win 10, Win 11 e Clássico
+- 🪟 **Menu Iniciar próprio**: abre na hora, com pesquisa, apps fixados, todos os apps e sugestão de pesquisa na web; tamanho, cantos e opacidade ajustáveis
+- 📅 **Calendário no relógio**: clique no relógio para ver o mês com a agenda e os lembretes do Orion
+- ⚡ **Configurações rápidas** na barra: Wi-Fi, Bluetooth, microfone, luz noturna, economia de energia e volume
+- 🔄 **Reiniciar o Orion**: pelo ícone na bandeja, pela barra, pelas Configurações ou por voz ("Orion, reinicia o Orion")
+- 🎨 **Configurações redesenhadas**: novo visual com as cores do tema do Orion, menu organizado em grupos e textos revisados
+
+**Correções**
+- A barra se esconde em vídeos, jogos e apresentações em tela cheia (inclusive tela cheia do Chrome e do Edge)
+- Janelas maximizadas acompanham a barra quando ela muda de altura, posição ou modo flutuante
+- O cursor não pisca mais em "carregando" a cada poucos segundos
+- Revisão geral do código, com várias correções pequenas
+
 ## v0.4.2-alpha (07/12/2026)
 **Pequenas correções**
 - Mais rápido quando um modelo bate o limite: agora tenta primeiro os três modelos do Groq (respondem em 1-2 s) e só depois a reserva do Gemini (mais lenta e às vezes lotada)
