@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.6.0-beta (08/12/2026)
+**Novidades**
+- 🍎 **Estilo Mac na barra**: dock embaixo com ampliação dos ícones e barra em cima com o app em foco, relógio e bandeja; opção de ocultar o dock automaticamente (ele fica à vista na área de trabalho limpa)
+- 🧩 **Plugins**: nova página em Configurações, com 9 temas prontos para a barra (Mac, Windows 11 e Windows 10)
+- 🗣️ O Orion muda por voz o estilo e as opções da barra, os temas e as próprias configurações, e abre as Configurações em qualquer página
+- ⚡ **Configurações mais rápidas**: páginas abrem até 15x mais rápido, com animações suaves
+- 🔎 Busca nas Configurações e opções com nomes (Pequeno, Médio, Grande) em vez de pixels
+
 ## v0.5.0-alpha (08/12/2026)
 **Novidades**
 - 🧭 **Barra de tarefas do Orion** (opcional, feita em Rust): substitui a do Windows, com o orb do Orion dentro dela, apps fixados, arrastar para reordenar, modo flutuante, efeito vidro e estilos Win 10, Win 11 e Clássico
