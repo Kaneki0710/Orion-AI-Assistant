@@ -39,6 +39,13 @@ PRESETS = {
         "tamanho_icone": 20, "cor_fundo": "#101010", "cor_botao_hover": "#2b2b2b", "cor_botao_ativo": "#383838",
         "mostrar_data": True, "menu_posicao": "barra",
     },
+    # dock embaixo (com ampliação) + barra em cima; o mesmo que o preset "mac" da barra (main.rs)
+    "mac": {
+        "estilo": "mac", "alinhamento": "centro", "altura": 58, "mostrar_rotulos": False, "cantos": 8,
+        "tamanho_icone": 40, "cor_fundo": "#1e1f26", "cor_botao_hover": "#2e2f38", "cor_botao_ativo": "#2e2f38",
+        "mostrar_data": True, "menu_posicao": "centro", "cantos_barra": 18, "margem": 6, "opacidade": 210,
+        "indicador": "ponto", "linha_topo": True, "mac_ampliar": True,
+    },
 }
 PADRAO = {
     **PRESETS["win10"], "posicao": "baixo", "largura_botao": 170, "cor_destaque": "#60cdff", "cor_texto": "#ffffff",
@@ -52,6 +59,7 @@ PADRAO = {
     "ocultos": [], "bandeja_fixos": [],
     "clique_meio_fecha": True, "relogio_12h": False, "mostrar_dia_semana": False, "ocultar_tela_cheia": True,
     "rodinha_troca_janela": False, "menu_cantos": 10, "menu_opacidade": 251, "menu_pesquisa_web": True,
+    "mac_ampliar": True, "mac_ampliacao": 1.6, "dock_ocultar": False, "topo_altura": 28, "topo_mostrar_app": True,
 }
 
 
@@ -237,15 +245,57 @@ def ao_iniciar_orion():
             pass
 
 
+NOMES_ESTILO = {"win10": "Windows 10", "win11": "Windows 11", "classico": "clássico", "mac": "Mac"}
+
+# opções que o Orion pode mudar por voz (as listas, como apps fixados, ficam de fora)
+OPCOES_VOZ = {k: v for k, v in PADRAO.items() if isinstance(v, (bool, int, float, str))
+              and k not in ("atalho_orion", "estilo")}
+
+
+def _converter(atual, valor):
+    """Converte o valor falado para o tipo da opção (sim/não, número, texto)."""
+    t = str(valor).strip().lower()
+    if isinstance(atual, bool):
+        if t in ("true", "sim", "ligar", "liga", "ligado", "ativar", "ativado", "on", "1"):
+            return True
+        if t in ("false", "não", "nao", "desligar", "desliga", "desligado", "desativar", "off", "0"):
+            return False
+        raise ValueError("use sim ou não")
+    if isinstance(atual, (int, float)):
+        n = float(t.replace(",", ".").rstrip("%x px"))
+        return int(round(n)) if isinstance(atual, int) else n
+    return str(valor).strip()
+
+
+def ajustar_barra(opcao="", valor=""):
+    """Ferramenta de voz: muda uma opção da barra (ex.: opacidade, mac_ampliacao, dock_ocultar).
+    Sem opção: lista os valores atuais."""
+    atual = ler()
+    if not opcao:
+        return "Dados para você consultar (não leia em voz alta): opções atuais da barra: " + ", ".join(f"{k}={atual.get(k)}" for k in OPCOES_VOZ)
+    k = opcao.strip().lower().replace(" ", "_")
+    if k not in OPCOES_VOZ:
+        return f"Nome de opção desconhecido: {opcao}. Opções: {', '.join(OPCOES_VOZ)}"
+    try:
+        v = _converter(OPCOES_VOZ[k], valor)
+    except (ValueError, TypeError) as e:
+        return f"Valor inválido para {k}: {valor} ({e})."
+    if k == "opacidade" and isinstance(v, int) and v <= 100 and str(valor).strip().endswith("%"):
+        v = round(v * 2.55)                     # "80%" vira 0-255
+    salvar(**{k: v})
+    return f"Pronto: {k} = {v} na barra."
+
+
 def barra_de_tarefas(acao="ligar", estilo=""):
     """Ferramenta de voz: ligar/desligar a barra e trocar o estilo (win10, win11, classico)."""
     a = (acao or "").lower()
     msgs = []
     if estilo:
         e = estilo.lower().replace(" ", "")
-        nome = "win11" if "11" in e else "classico" if "class" in e or "rotul" in e else "win10"
+        nome = ("mac" if "mac" in e or "dock" in e else "win11" if "11" in e
+                else "classico" if "class" in e or "rotul" in e else "win10")
         aplicar_preset(nome)
-        msgs.append(f"Estilo {'Windows 11' if nome == 'win11' else 'clássico' if nome == 'classico' else 'Windows 10'} aplicado.")
+        msgs.append(f"Estilo {NOMES_ESTILO[nome]} aplicado.")
     if a.startswith(("desl", "tira", "fecha", "remove", "volta")):
         config.salvar(BARRA_ATIVA=False)
         msgs.append(parar())

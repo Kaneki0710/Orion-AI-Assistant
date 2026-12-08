@@ -2222,15 +2222,106 @@ SIMPLES |= EXTRAS.SIMPLES
 # Barra de tarefas do Orion
 import orion_barra as BARRA  # noqa: E402
 FUNCOES["barra_de_tarefas"] = BARRA.barra_de_tarefas
+FUNCOES["ajustar_barra"] = BARRA.ajustar_barra
 FERRAMENTAS.append({"type": "function", "function": {
     "name": "barra_de_tarefas",
-    "description": "Liga/desliga a barra de tarefas do Orion (troca a do Windows) e muda o estilo: win10, win11 ou "
-                   "classico (com o nome das janelas).",
+    "description": "Liga/desliga a barra de tarefas do Orion (troca a do Windows) e muda o estilo dela: win10, win11, "
+                   "classico (com o nome das janelas) ou mac (dock embaixo com ampliação e barra em cima). "
+                   "\"Ativa o estilo Mac\" = acao ligar, estilo mac.",
     "parameters": {"type": "object", "properties": {
         "acao": {"type": "string", "enum": ["ligar", "desligar"]},
-        "estilo": {"type": "string", "enum": ["", "win10", "win11", "classico"]}}, "required": ["acao"]}}})
-GRUPOS["barra"] = (r"barra de tarefas|taskbar|barra do orion|barra do windows", ["barra_de_tarefas"])
-SIMPLES.add("barra_de_tarefas")
+        "estilo": {"type": "string", "enum": ["", "win10", "win11", "classico", "mac"]}}, "required": ["acao"]}}})
+FERRAMENTAS.append(_f(
+    "ajustar_barra", "Muda UMA opção da barra de tarefas/dock do Orion. Sem opcao, lista as opções e valores atuais "
+    "(use isso se não souber o nome). Exemplos: opacidade (0-255 ou '80%'), altura, tamanho_icone, flutuante, "
+    "posicao (baixo/cima), alinhamento (esquerda/centro), efeito_vidro, mostrar_segundos, cor_fundo (#rrggbb), "
+    "mac_ampliar, mac_ampliacao (1.2-2.2), dock_ocultar, topo_altura, topo_mostrar_app.",
+    {"opcao": {"type": "string"}, "valor": {"type": "string"}}, []))
+GRUPOS["barra"] = (r"barra|taskbar|dock|estilo|\bmac\b|macos|iniciar|relogio|opacidade|transparen|flutuante|"
+                   r"amplia|icones?", ["barra_de_tarefas", "ajustar_barra"])
+SIMPLES |= {"barra_de_tarefas", "ajustar_barra"}
+
+
+def configuracao_do_orion(opcao="", valor=""):
+    """Muda uma configuração do próprio Orion (a mesma da tela de Configurações). Sem opção: lista as atuais."""
+    if not opcao:
+        return "Dados para você consultar (não leia em voz alta): configurações atuais: " + ", ".join(f"{k}={getattr(config, k, '')!r}" for k in config.EDITAVEIS_VOZ)
+    k = opcao.strip().upper().replace(" ", "_")
+    if k not in config.EDITAVEIS_VOZ:
+        return f"Nome de opção desconhecido: {opcao}. Opções: {', '.join(config.EDITAVEIS_VOZ)}"
+    try:
+        v = BARRA._converter(getattr(config, k, ""), valor)
+    except (ValueError, TypeError) as e:
+        return f"Valor inválido para {k}: {valor} ({e})."
+    config.salvar(**{k: v})
+    reinicia = k in ("TEMA", "VISUAL", "ORB_CENTRAL", "TAMANHO_CENTRAL", "TAMANHO_BOLINHA", "ATALHO_CHAMAR")
+    return f"Pronto: {k} = {v!r}." + (" Vale por completo depois de reiniciar o Orion." if reinicia else "")
+
+
+PAGINAS_CONFIG = {"plugin": "plugins", "geral": "geral", "voz": "voz", "audio": "voz", "escuta": "escuta", "ativacao": "escuta",
+                  "aparencia": "aparencia", "tema": "aparencia", "integracoes": "integracoes", "pastas": "pastas",
+                  "barra": "barra", "dock": "barra", "chaves": "chaves", "api": "chaves", "sobre": "sobre"}
+
+
+def abrir_configuracoes_do_orion(pagina=""):
+    """Abre a janela de Configurações do Orion (opcionalmente numa página)."""
+    texto = _normalizar(pagina or "")
+    chave = next((v for k, v in PAGINAS_CONFIG.items() if k in texto), "")
+    pedido = Path(__file__).resolve().parent.parent / "dados" / "abrir_config.pedido"
+    try:
+        pedido.write_text(chave or "1", encoding="utf-8")
+    except OSError as e:
+        return f"Erro ao abrir as configurações: {e}"
+    return "Abrindo as configurações."
+
+
+FUNCOES["abrir_configuracoes_do_orion"] = abrir_configuracoes_do_orion
+FERRAMENTAS.append(_f(
+    "abrir_configuracoes_do_orion", "Abre a janela de Configurações do PRÓPRIO Orion (não as do Windows). "
+    "pagina opcional: geral, voz, escuta, aparencia, integracoes, pastas, barra, plugins, chaves, sobre.",
+    {"pagina": {"type": "string"}}, []))
+SIMPLES.add("abrir_configuracoes_do_orion")
+
+# Plugins: temas da barra (dados) e ferramentas de voz extras (plugins com código, só se ligados)
+import orion_plugins as PLUGINS  # noqa: E402
+
+
+def tema_da_barra(nome=""):
+    """Aplica um tema da barra vindo dos plugins (sem nome: lista os temas)."""
+    temas = [t for _, t in PLUGINS.temas_barra()]
+    if not temas:
+        return "Nenhum tema da barra instalado (veja Configurações > Plugins)."
+    if not nome:
+        return "Temas da barra: " + ", ".join(f"{t['nome']} ({t.get('estilo', '')})" for t in temas) + "."
+    alvo = _normalizar(nome)
+    achado = next((t for t in temas if _normalizar(t["nome"]) == alvo), None) or \
+        next((t for t in temas if alvo in _normalizar(t["nome"]) or _normalizar(t["nome"]) in alvo), None)
+    if not achado:
+        return f"Tema desconhecido: {nome}. Temas: " + ", ".join(t["nome"] for t in temas) + "."
+    return PLUGINS.aplicar_tema_barra(achado)
+
+
+FUNCOES["tema_da_barra"] = tema_da_barra
+FERRAMENTAS.append(_f(
+    "tema_da_barra", "Aplica um TEMA de cores na barra de tarefas do Orion (temas vêm dos plugins: Grafite, Aurora, "
+    "Areia, Mica, Meia-noite, Ametista, Clássico azul, Floresta, Brasa...). Sem nome, lista os temas.",
+    {"nome": {"type": "string"}}, []))
+GRUPOS["barra"][1].append("tema_da_barra")
+SIMPLES.add("tema_da_barra")
+PLUGINS.carregar_python(FUNCOES, FERRAMENTAS, GRUPOS, SIMPLES)
+FUNCOES["configuracao_do_orion"] = configuracao_do_orion
+FERRAMENTAS.append(_f(
+    "configuracao_do_orion", "Muda UMA configuração do próprio Orion (assistente): SEU_NOME, NOME_ASSISTENTE, VOZ, "
+    "VELOCIDADE_VOZ ('+20%'), MODO_CONVERSA, CONVERSA_SEGUNDOS, MOSTRAR_LEGENDA, TAMANHO_BOLINHA (0.8-1.3), "
+    "TEMA (gelo_dourado|nebulosa|neon|supernova), VISUAL (galaxia|leve), SONS, VOLUME_SONS (0-100), "
+    "PERSONALIDADE, AVISOS, LER_NOTIFICACOES, ORB_CENTRAL, TAMANHO_CENTRAL, CIDADE, SENSIBILIDADE... "
+    "Sem opcao, lista os valores atuais (só para consulta). Para só ABRIR a tela de configurações use "
+    "abrir_configuracoes_do_orion. Para a barra de tarefas use ajustar_barra/barra_de_tarefas.",
+    {"opcao": {"type": "string"}, "valor": {"type": "string"}}, []))
+GRUPOS["config_orion"] = (r"configura|plugin|config\b|opcao|opcoes|ajust|tema|legenda|bolinha|orb|volume dos sons|"
+                          r"efeitos sonoros|visual|seu nome|meu nome|sensibilidade|modo conversa",
+                          ["configuracao_do_orion", "abrir_configuracoes_do_orion"])
+SIMPLES.add("configuracao_do_orion")
 REGRAS_GRUPO_EXTRA = {}
 
 

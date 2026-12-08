@@ -195,6 +195,10 @@ def _carregar_personalizadas():
             globals()[k] = v
 
 
+# o que o Orion pode mudar sozinho por voz (CONFIGURADO e BARRA_ATIVA têm caminho próprio)
+EDITAVEIS_VOZ = sorted(EDITAVEIS - {"CONFIGURADO", "BARRA_ATIVA"})
+
+
 def salvar(**valores):
     """Muda configurações na hora e guarda no configuracoes.json."""
     try:
