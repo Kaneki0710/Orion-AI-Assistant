@@ -36,6 +36,14 @@ use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const CLASSE: &str = "OrionBarra";
+const CLASSE_TOPO: &str = "OrionBarraTopo";
+const T_OCULTAR: usize = 10;
+/// Esta é a barra de cima do estilo Mac (o mesmo programa, aberto com --topo pelo dock).
+static TOPO: AtomicBool = AtomicBool::new(false);
+
+fn topo() -> bool {
+    TOPO.load(Ordering::Relaxed)
+}
 const WM_ORION_ESTADO: u32 = WM_APP + 1; // wParam = modo (0 dormindo, 1 ouvindo, 2 pensando, 3 falando), lParam = nível 0-100
 const WM_ORION_FECHAR: u32 = WM_APP + 2;
 const WM_APPBAR: u32 = WM_APP + 3;
@@ -109,6 +117,11 @@ pub struct Config {
     menu_cantos: i32,          // arredondamento do Iniciar
     menu_opacidade: u8,        // 0-255: fundo do Iniciar
     menu_pesquisa_web: bool,   // "Pesquisar na web" no fim da pesquisa do Iniciar
+    mac_ampliar: bool,         // estilo Mac: os ícones do dock crescem embaixo do mouse
+    mac_ampliacao: f32,        // quanto crescem (1.2 a 2.2)
+    dock_ocultar: bool,        // estilo Mac: o dock some e volta quando o mouse encosta embaixo
+    topo_altura: i32,          // estilo Mac: altura da barra de cima
+    topo_mostrar_app: bool,    // estilo Mac: nome do app em foco na barra de cima
 }
 
 impl Default for Config {
@@ -168,6 +181,11 @@ impl Default for Config {
             menu_cantos: 10,
             menu_opacidade: 251,
             menu_pesquisa_web: true,
+            mac_ampliar: true,
+            mac_ampliacao: 1.6,
+            dock_ocultar: false,
+            topo_altura: 28,
+            topo_mostrar_app: true,
         }
     }
 }
@@ -217,6 +235,7 @@ enum Alvo {
     Bandeja,
     Setinha,
     Tray(usize), // ícone de app em segundo plano fixado direto na barra
+    Titulo,      // barra de cima do estilo Mac: nome do app em foco
 }
 
 /// Estado das animações de cada botão (a posição desliza, o fundo acende aos poucos...).
@@ -228,6 +247,7 @@ struct Anim {
     ativo: f32,
     aparecer: f32,
     press: f32,
+    zoom: f32, // dock do estilo Mac: 1 = normal
 }
 
 struct Arrasto {
@@ -297,9 +317,21 @@ struct App {
     tentativas_area: u32,
     ultima_janela: Option<(i32, i32, i32, i32)>,
     ultimo_vidro: Option<(bool, bool, i32, i32, i32)>,
-    orb_fundo: Option<(RECT, Vec<u32>)>,
+    orb_fundo: Option<(RECT, Vec<u32>, f32, f32)>, // área, o que tem atrás, centro y, tamanho
     destaque_win: u32,
     pos_janela: (i32, i32),
+    cru: Config,                  // como está no arquivo (sem os ajustes do estilo Mac)
+    extra: i32,                   // dock: faixa transparente em cima, para os ícones crescerem
+    margem_dock: i32,             // dock: espaço livre embaixo dele (fica dentro da janela)
+    mouse_x: Option<i32>,
+    dock_mostrar: bool,
+    descida: f32,                 // dock escondido: 0 = à vista, 1 = fora da tela
+    titulo_app: String,
+    nomes_apps: HashMap<String, String>,
+    fonte_titulo: HFONT,
+    filho: Option<std::process::Child>, // a barra de cima (só no dock do estilo Mac)
+    filho_vezes: u32,
+    dock_livre: bool,             // nenhuma janela em cima do dock: com "ocultar", ele fica à vista
 }
 
 thread_local! {
@@ -467,6 +499,41 @@ fn icone_do_exe(caminho: &str) -> HICON {
     }
 }
 
+/// "Google Chrome", "Visual Studio Code"... (a descrição que vem dentro do .exe)
+fn descricao_do_exe(caminho: &str) -> Option<String> {
+    use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+    unsafe {
+        let c = w(caminho);
+        let n = GetFileVersionInfoSizeW(c.as_ptr(), std::ptr::null_mut());
+        if n == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; n as usize];
+        if GetFileVersionInfoW(c.as_ptr(), 0, n, buf.as_mut_ptr() as *mut c_void) == 0 {
+            return None;
+        }
+        let mut p: *mut c_void = std::ptr::null_mut();
+        let mut len = 0u32;
+        let mut idiomas = vec![];
+        if VerQueryValueW(buf.as_ptr() as *const c_void, w("\\VarFileInfo\\Translation").as_ptr(), &mut p, &mut len) != 0 && len >= 4 {
+            let par = std::slice::from_raw_parts(p as *const u16, (len / 2) as usize);
+            idiomas.push(format!("{:04x}{:04x}", par[0], par[1]));
+        }
+        idiomas.extend(["041604b0", "040904b0", "040904e4"].map(String::from));
+        for idioma in idiomas {
+            let chave = w(&format!("\\StringFileInfo\\{idioma}\\FileDescription"));
+            if VerQueryValueW(buf.as_ptr() as *const c_void, chave.as_ptr(), &mut p, &mut len) != 0 && len > 1 {
+                let s = String::from_utf16_lossy(std::slice::from_raw_parts(p as *const u16, len as usize - 1));
+                let s = s.trim().trim_end_matches(".exe").to_string();
+                if !s.is_empty() && s.chars().count() <= 40 {
+                    return Some(s);
+                }
+            }
+        }
+        None
+    }
+}
+
 fn nome_do_exe(caminho: &str) -> String {
     let base = caminho.rsplit(['\\', '/']).next().unwrap_or(caminho);
     let base = base.strip_suffix(".exe").or_else(|| base.strip_suffix(".lnk")).unwrap_or(base);
@@ -517,11 +584,14 @@ fn barras_windows() -> Vec<HWND> {
     let mut v = vec![];
     unsafe {
         let eu = GetCurrentProcessId();
+        // a barra de cima do estilo Mac também tem uma "Shell_TrayWnd" (a bandeja falsa): essa não é do Windows
+        let mut explorer = 0;
+        GetWindowThreadProcessId(GetShellWindow(), &mut explorer);
         let mut p = FindWindowExW(0, 0, w("Shell_TrayWnd").as_ptr(), std::ptr::null());
         while p != 0 {
             let mut pid = 0;
             GetWindowThreadProcessId(p, &mut pid);
-            if pid != eu {
+            if pid != eu && (explorer == 0 || pid == explorer) {
                 v.push(p);
             }
             p = FindWindowExW(0, p, w("Shell_TrayWnd").as_ptr(), std::ptr::null());
@@ -539,7 +609,7 @@ fn estado_appbar_windows(novo: Option<usize>) -> usize {
     unsafe {
         let mut d: APPBARDATA = std::mem::zeroed();
         d.cbSize = std::mem::size_of::<APPBARDATA>() as u32;
-        d.hWnd = FindWindowW(w("Shell_TrayWnd").as_ptr(), std::ptr::null());
+        d.hWnd = barras_windows().first().copied().unwrap_or(0);
         let atual = SHAppBarMessage(ABM_GETSTATE, &mut d);
         if let Some(n) = novo {
             d.lParam = n as LPARAM;
@@ -660,12 +730,38 @@ impl App {
             let sh = GetSystemMetrics(SM_CYSCREEN);
             let h = self.altura();
             let m = if self.cfg.flutuante { self.px(self.cfg.margem.clamp(0, 40)) } else { 0 };
-            let reserva = h + m;
+            let dock = self.dock();
+            // dock: faixa transparente em cima, para os ícones crescerem embaixo do mouse
+            self.extra = if dock && self.cfg.mac_ampliar {
+                (self.px(self.cfg.tamanho_icone.clamp(16, 48)) as f32 * (self.cfg.mac_ampliacao.clamp(1.0, 2.2) - 1.0)).ceil() as i32 + self.px(4)
+            } else {
+                0
+            };
+            self.margem_dock = if dock { m } else { 0 };
+            // dock que se esconde não reserva espaço (as janelas maximizadas vão até embaixo)
+            let reserva = if dock && self.cfg.dock_ocultar { 0 } else { h + m };
             let em_cima = self.cfg.posicao == "cima";
             let mut d: APPBARDATA = std::mem::zeroed();
             d.cbSize = std::mem::size_of::<APPBARDATA>() as u32;
             d.hWnd = self.hwnd;
             d.uCallbackMessage = WM_APPBAR;
+            d.rc = RECT { left: 0, top: 0, right: sw, bottom: sh };
+            if reserva == 0 {
+                if self.appbar {
+                    bandeja::com_explorer_na_frente(|| {
+                        SHAppBarMessage(ABM_REMOVE, &mut d);
+                    });
+                    self.appbar = false;
+                    self.ultimo_appbar = None;
+                    let a = area_de_trabalho(self.hwnd);
+                    let livre = (a.0, a.1, a.2, a.3.max(sh));
+                    self.area_antes = Some(livre);
+                    encaixar_maximizadas(self.hwnd, livre);
+                    self.tentativas_area = 0;
+                    SetTimer(self.hwnd, T_AREA, 400, None);
+                }
+                d.rc = RECT { left: 0, top: 0, right: sw, bottom: sh };
+            } else {
             if !self.appbar {
                 SHAppBarMessage(ABM_NEW, &mut d);
                 self.appbar = true;
@@ -694,15 +790,22 @@ impl App {
                 self.tentativas_area = 0;
                 SetTimer(self.hwnd, T_AREA, 400, None);
             }
-            let x = d.rc.left + m;
-            let larg = d.rc.right - d.rc.left - 2 * m;
-            let y = if em_cima { d.rc.top + m } else { d.rc.bottom - m - h };
-            let janela = (x, y, larg, h);
+            }
+            // o dock ocupa a largura toda (transparente fora dele) para poder crescer para os lados;
+            // a margem de baixo fica dentro da janela, assim a beirada da tela ainda chama o dock escondido
+            let (x, larg) = if dock { (d.rc.left, d.rc.right - d.rc.left) } else { (d.rc.left + m, d.rc.right - d.rc.left - 2 * m) };
+            if dock && self.cfg.dock_ocultar && self.dock_mostrar && self.mouse_x.is_none() {
+                // acabou de ligar "ocultar" (ou a barra abriu agora) sem o mouse em cima: some daqui a pouco
+                SetTimer(self.hwnd, T_OCULTAR, 1200, None);
+            }
+            let alt_janela = h + self.extra + self.margem_dock;
+            let y = if em_cima { d.rc.top + m } else if dock { d.rc.bottom - alt_janela } else { d.rc.bottom - m - h };
+            let janela = (x, y, larg, alt_janela);
             if self.ultima_janela != Some(janela) {
                 self.pos_janela = (x, y);
                 // escondida por causa de tela cheia: só move, não mostra
                 let mostrar = if self.escondida_tela_cheia { 0 } else { SWP_SHOWWINDOW };
-                SetWindowPos(self.hwnd, HWND_TOPMOST, x, y, larg, h, SWP_NOACTIVATE | mostrar);
+                SetWindowPos(self.hwnd, HWND_TOPMOST, x, y, larg, alt_janela, SWP_NOACTIVATE | mostrar);
                 self.ultima_janela = Some(janela);
                 self.tela = None;
             }
@@ -730,6 +833,12 @@ impl App {
                 c.cantos = 4; c.tamanho_icone = 24; c.cor_fundo = "#1c1c1c".into(); c.cor_botao_hover = "#2d2d2d".into();
                 c.cor_botao_ativo = "#2d2d2d".into(); c.menu_posicao = "centro".into();
             }
+            "mac" => {
+                c.estilo = "mac".into(); c.altura = 58; c.tamanho_icone = 40; c.cantos = 8; c.cantos_barra = 18;
+                c.margem = 6; c.cor_fundo = "#1e1f26".into(); c.cor_botao_hover = "#2e2f38".into();
+                c.cor_botao_ativo = "#2e2f38".into(); c.opacidade = 210; c.indicador = "ponto".into(); c.linha_topo = true;
+                c.mac_ampliar = true;
+            }
             "classico" => {
                 c.estilo = "win10".into(); c.alinhamento = "esquerda".into(); c.altura = 40; c.mostrar_rotulos = true;
                 c.cantos = 0; c.tamanho_icone = 20; c.cor_fundo = "#101010".into(); c.cor_botao_hover = "#2b2b2b".into();
@@ -750,6 +859,67 @@ impl App {
         }
     }
 
+    fn mac(&self) -> bool {
+        self.cfg.estilo == "mac"
+    }
+
+    /// Dock do estilo Mac (a barra de baixo, só com os apps).
+    fn dock(&self) -> bool {
+        self.mac() && !topo()
+    }
+
+    /// Estilo Mac: cada metade (dock embaixo e barra em cima) fica só com o que é dela.
+    /// Isso vale só na memória: no arquivo continua o que você escolheu (ver `salvar_config`).
+    fn ajustar_modo(&mut self) {
+        let c = &mut self.cfg;
+        if topo() {
+            c.posicao = "cima".into(); c.flutuante = false; c.altura = c.topo_altura.clamp(24, 40);
+            c.orion_na_barra = false; c.botao_iniciar = true; c.alinhamento = "esquerda".into();
+            c.mostrar_rotulos = false; c.substituir_barra_windows = false; c.mostrar_area_de_trabalho = false;
+            c.menu_posicao = "barra".into();
+        } else if c.estilo == "mac" {
+            c.posicao = "baixo".into(); c.flutuante = true; c.alinhamento = "centro".into(); c.mostrar_rotulos = false;
+            c.mostrar_relogio = false; c.mostrar_bandeja = false; c.mostrar_setinha = false;
+            c.mostrar_area_de_trabalho = false; c.menu_tecla_windows = false; c.efeito_vidro = false;
+            c.menu_posicao = "centro".into();
+        }
+    }
+
+    /// Volta para o que está no arquivo e aplica o modo de novo (depois de salvar uma mudança).
+    fn recarregar_memoria(&mut self) {
+        self.cfg = self.cru.clone();
+        self.aplicar_preset();
+        self.ajustar_modo();
+    }
+
+    /// Estilo Mac: o dock abre a barra de cima (o mesmo programa com --topo) e fecha ela quando o estilo muda.
+    fn cuidar_topo(&mut self) {
+        if topo() {
+            return;
+        }
+        let quer = self.mac();
+        if let Some(f) = self.filho.as_mut() {
+            let morreu = !matches!(f.try_wait(), Ok(None));
+            if !quer || morreu {
+                let _ = f.kill();
+                let _ = f.wait();
+                self.filho = None;
+            }
+        }
+        if quer && self.filho.is_none() && self.filho_vezes < 5 {
+            use std::os::windows::process::CommandExt;
+            if let Ok(exe) = std::env::current_exe() {
+                let pid = unsafe { GetCurrentProcessId() };
+                let r = std::process::Command::new(exe).arg(&self.cfg_caminho).arg("--topo").arg("--pai").arg(pid.to_string())
+                    .creation_flags(0x0800_0000).spawn();
+                if let Ok(f) = r {
+                    self.filho = Some(f);
+                    self.filho_vezes += 1;
+                }
+            }
+        }
+    }
+
     fn ler_config(&mut self) -> bool {
         let mt = std::fs::metadata(&self.cfg_caminho).and_then(|m| m.modified()).ok();
         if mt.is_some() && mt == self.cfg_mtime {
@@ -758,8 +928,10 @@ impl App {
         self.cfg_mtime = mt;
         if let Ok(txt) = std::fs::read_to_string(&self.cfg_caminho) {
             if let Ok(c) = serde_json::from_str::<Config>(&txt) {
+                self.cru = c.clone();
                 self.cfg = c;
                 self.aplicar_preset();
+                self.ajustar_modo();
                 return true;
             }
         }
@@ -769,6 +941,10 @@ impl App {
     /// Aplica tudo depois de mudar a configuração (pelo arquivo ou pelo menu do botão direito).
     fn aplicar_config(&mut self) {
         atualizar_gancho(self.cfg.menu_ativo && self.cfg.menu_tecla_windows);
+        self.cuidar_topo();
+        if !self.dock_mostrar && !self.cfg.dock_ocultar {
+            self.dock_mostrar = true;
+        }
         if self.cfg.mostrar_setinha { bandeja::iniciar(redesenhar_barra) } else { bandeja::parar() }
         unsafe { SetTimer(self.hwnd, T_ORB, 50, None) };
         if self.cfg.substituir_barra_windows {
@@ -786,6 +962,7 @@ impl App {
     fn mudar(&mut self, f: impl FnOnce(&mut Config)) {
         f(&mut self.cfg);
         self.salvar_config();
+        self.recarregar_memoria();
         self.aplicar_config();
     }
 
@@ -794,10 +971,25 @@ impl App {
     }
 
     fn salvar_config(&mut self) {
-        if let Ok(txt) = serde_json::to_string_pretty(&self.cfg) {
+        // o que o estilo Mac troca só vale enquanto ele está ligado: no arquivo fica o que você escolheu
+        let mut c = self.cfg.clone();
+        let r = &self.cru;
+        if topo() {
+            c.posicao = r.posicao.clone(); c.flutuante = r.flutuante; c.altura = r.altura; c.orion_na_barra = r.orion_na_barra;
+            c.botao_iniciar = r.botao_iniciar; c.alinhamento = r.alinhamento.clone(); c.mostrar_rotulos = r.mostrar_rotulos;
+            c.substituir_barra_windows = r.substituir_barra_windows; c.mostrar_area_de_trabalho = r.mostrar_area_de_trabalho;
+            c.menu_posicao = r.menu_posicao.clone();
+        } else if c.estilo == "mac" && r.estilo == "mac" {
+            c.posicao = r.posicao.clone(); c.flutuante = r.flutuante; c.alinhamento = r.alinhamento.clone();
+            c.mostrar_rotulos = r.mostrar_rotulos; c.mostrar_relogio = r.mostrar_relogio; c.mostrar_bandeja = r.mostrar_bandeja;
+            c.mostrar_setinha = r.mostrar_setinha; c.mostrar_area_de_trabalho = r.mostrar_area_de_trabalho;
+            c.menu_tecla_windows = r.menu_tecla_windows; c.efeito_vidro = r.efeito_vidro; c.menu_posicao = r.menu_posicao.clone();
+        }
+        if let Ok(txt) = serde_json::to_string_pretty(&c) {
             let _ = std::fs::write(&self.cfg_caminho, txt);
             self.cfg_mtime = std::fs::metadata(&self.cfg_caminho).and_then(|m| m.modified()).ok();
         }
+        self.cru = c;
     }
 
     fn criar_fontes(&mut self) {
@@ -819,6 +1011,10 @@ impl App {
             }
             self.fonte_peq_ic = CreateFontW(-self.px(11), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY as u32, 0, f.as_ptr());
             self.fonte_icones = CreateFontW(-self.px(15), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY as u32, 0, f.as_ptr());
+            if self.fonte_titulo != 0 {
+                DeleteObject(self.fonte_titulo);
+            }
+            self.fonte_titulo = CreateFontW(-self.px(12), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY as u32, 0, nome.as_ptr());
             tela::limpar_textos();
         }
     }
@@ -828,9 +1024,15 @@ impl App {
     fn montar(&mut self) {
         let mut rc: RECT = unsafe { std::mem::zeroed() };
         unsafe { GetClientRect(self.hwnd, &mut rc) };
-        let h = rc.bottom;
+        let h = self.altura();
         let win11 = self.cfg.estilo == "win11";
-        let larg_icone = self.px(if win11 { 44 } else { 48 });
+        let larg_icone = if self.dock() {
+            self.px(self.cfg.tamanho_icone.clamp(16, 48) + 14)
+        } else if topo() {
+            self.px(40)
+        } else {
+            self.px(if win11 { 44 } else { 48 })
+        };
         let larg_rot = self.px(self.cfg.largura_botao.clamp(90, 320));
         let fg = unsafe { GetForegroundWindow() };
         let novo = |chave: String, alvo, icone, rotulo: String, ativo, aberto| Botao { chave, alvo, rc: RECT { left: 0, top: 0, right: 0, bottom: h }, icone, rotulo, ativo, aberto };
@@ -844,7 +1046,9 @@ impl App {
         // apps: fixados (que viram o botão da janela quando o programa abre) + janelas abertas
         let mut apps: Vec<Botao> = vec![];
         let mut usados: Vec<isize> = vec![];
-        for (i, caminho) in self.cfg.fixados.clone().iter().enumerate() {
+        // a barra de cima não mostra apps (eles ficam no dock)
+        let fixados = if topo() { vec![] } else { self.cfg.fixados.clone() };
+        for (i, caminho) in fixados.iter().enumerate() {
             let alvo_exe = caminho.to_lowercase();
             let chave = format!("f:{alvo_exe}");
             let achada = self.janelas.iter().find(|j| !j.exe.is_empty() && j.exe == alvo_exe).map(|j| (j.hwnd, j.exe.clone(), j.titulo.clone()));
@@ -857,7 +1061,7 @@ impl App {
                 apps.push(novo(chave, Alvo::Fixado(i), ic, nome_do_exe(caminho), false, false));
             }
         }
-        let janelas: Vec<(HWND, String, String)> = self.janelas.iter().filter(|j| !usados.contains(&j.hwnd)).map(|j| (j.hwnd, j.titulo.clone(), j.exe.clone())).collect();
+        let janelas: Vec<(HWND, String, String)> = self.janelas.iter().filter(|j| !topo() && !usados.contains(&j.hwnd)).map(|j| (j.hwnd, j.titulo.clone(), j.exe.clone())).collect();
         for (hw, titulo, exe) in janelas {
             let ic = self.icone(hw, &exe);
             apps.push(novo(format!("j:{hw}"), Alvo::Janela(hw), ic, titulo, hw == fg, true));
@@ -873,9 +1077,17 @@ impl App {
         apps.sort_by_key(|b| pos(&b.chave, &self.ordem));
         let mut esquerda = fixos;
         esquerda.extend(apps);
+        if topo() && self.cfg.topo_mostrar_app {
+            self.atualizar_titulo(fg);
+            let (lt, _) = tela::medir(&self.titulo_app, self.fonte_titulo);
+            let mut b = novo("titulo".into(), Alvo::Titulo, 0, self.titulo_app.clone(), false, false);
+            b.rc.right = lt + self.px(20);
+            esquerda.push(b);
+        }
         let mut total = 0;
         for b in esquerda.iter_mut() {
             let larg = match b.alvo {
+                Alvo::Titulo => b.rc.right,
                 Alvo::Iniciar | Alvo::Orion => larg_icone,
                 Alvo::Janela(_) if self.cfg.mostrar_rotulos => larg_rot,
                 _ => larg_icone,
@@ -886,7 +1098,13 @@ impl App {
         // lado direito: ícones de internet/som/bateria, relógio e "mostrar área de trabalho"
         let mut direita: Vec<Botao> = vec![];
         let larg_area = if self.cfg.mostrar_area_de_trabalho { self.px(if win11 { 12 } else { 8 }) } else { 0 };
-        let larg_relogio = if self.cfg.mostrar_relogio { self.px(if self.cfg.mostrar_segundos { 92 } else { 80 }) } else { 0 };
+        let larg_relogio = if !self.cfg.mostrar_relogio {
+            0
+        } else if topo() {
+            tela::medir(&self.texto_relogio_linha(), self.fonte).0 + self.px(20)
+        } else {
+            self.px(if self.cfg.mostrar_segundos { 92 } else { 80 })
+        };
         let n_band = if self.bat.is_some() { 3 } else { 2 };
         let larg_band = if self.cfg.mostrar_bandeja { self.px(24 * n_band + 16) } else { 0 };
         let mut x = rc.right - larg_area;
@@ -953,9 +1171,11 @@ impl App {
                 ativo: if b.ativo { 1.0 } else { 0.0 },
                 aparecer: if primeira || !app || !self.cfg.animacoes { 1.0 } else { 0.0 },
                 press: 0.0,
+                zoom: 1.0,
             });
         }
         self.botoes = esquerda;
+        self.conferir_dock_livre();
         self.pedir_animacao();
     }
 
@@ -976,6 +1196,10 @@ impl App {
         let vel = self.cfg.velocidade_animacao.clamp(0.3, 3.0) * dt / 0.0156;
         let mut falta = false;
         let arrastando = self.arrasto.as_ref().filter(|a| a.ativo).map(|a| a.chave.clone());
+        let dock = self.dock();
+        let amp = if dock && self.cfg.mac_ampliar { self.cfg.mac_ampliacao.clamp(1.0, 2.2) } else { 1.0 };
+        let raio_zoom = self.px(self.cfg.tamanho_icone.clamp(16, 48) + 14) as f32 * 1.7;
+        let mx = if arrastando.is_some() { None } else { self.mouse_x };
         let mut aproxima = |v: &mut f32, alvo: f32, k: f32, tol: f32| {
             if rapido {
                 *v = alvo;
@@ -999,8 +1223,19 @@ impl App {
                 aproxima(&mut a.ativo, if b.ativo { 1.0 } else { 0.0 }, 0.22, 0.02);
                 aproxima(&mut a.aparecer, 1.0, 0.16, 0.02);
                 aproxima(&mut a.press, if self.pressionado.as_deref() == Some(b.chave.as_str()) { 1.0 } else { 0.0 }, 0.35, 0.02);
+                // dock: cresce conforme a distância do mouse (curva suave, os vizinhos crescem um pouco também)
+                let alvo_zoom = match mx {
+                    Some(m) if amp > 1.0 => {
+                        let d = (m as f32 - (b.rc.left + b.rc.right) as f32 / 2.0) / raio_zoom;
+                        1.0 + (amp - 1.0) * (-d * d).exp()
+                    }
+                    _ => 1.0,
+                };
+                aproxima(&mut a.zoom, alvo_zoom, 0.38, 0.003);
             }
         }
+        let alvo_desc = if dock && self.cfg.dock_ocultar && !self.dock_mostrar && !self.dock_livre { 1.0 } else { 0.0 };
+        aproxima(&mut self.descida, alvo_desc, 0.22, 0.004);
         falta || arrastando.is_some()
     }
 
@@ -1054,10 +1289,83 @@ impl App {
         texto_do_relogio(&st, self.cfg.mostrar_segundos, self.cfg.relogio_12h, self.cfg.mostrar_dia_semana)
     }
 
+    /// Barra de cima: data e hora numa linha só ("ter. 08/12/2026   15:45").
+    fn texto_relogio_linha(&self) -> String {
+        let rel = self.texto_relogio();
+        let (hora, data) = rel.split_once('|').unwrap_or((rel.as_str(), ""));
+        if self.cfg.mostrar_data { format!("{data}   {hora}") } else { hora.to_string() }
+    }
+
+    /// Nome do app em foco para a barra de cima (o nome de verdade do programa, ex.: "Google Chrome").
+    fn atualizar_titulo(&mut self, fg: HWND) {
+        if fg != 0 && fg != self.hwnd {
+            let achada = self.janelas.iter().find(|j| j.hwnd == fg).map(|j| (j.exe.clone(), j.titulo.clone()));
+            if let Some((exe, titulo)) = achada {
+                self.titulo_app = if exe.is_empty() {
+                    titulo
+                } else {
+                    self.nomes_apps.entry(exe.clone()).or_insert_with(|| descricao_do_exe(&exe).unwrap_or_else(|| nome_do_exe(&exe))).clone()
+                };
+            } else {
+                let c = classe_janela(fg);
+                if c == "Progman" || c == "WorkerW" {
+                    self.titulo_app = "Área de trabalho".into();
+                }
+            }
+        }
+        if self.titulo_app.is_empty() {
+            self.titulo_app = "Área de trabalho".into();
+        }
+    }
+
+    /// Dock com "ocultar": confere se alguma janela aberta cobre o lugar dele (área de trabalho limpa = dock à vista).
+    fn conferir_dock_livre(&mut self) {
+        if !(self.dock() && self.cfg.dock_ocultar) {
+            return;
+        }
+        let lay = self.layout_dock();
+        let (Some(a), Some(b)) = (lay.first(), lay.last()) else { return };
+        let (ox, oy) = self.pos_janela;
+        let alt = self.altura();
+        let area = RECT { left: ox + a.0 as i32, top: oy + self.extra, right: ox + b.1 as i32, bottom: oy + self.extra + alt + self.margem_dock };
+        let livre = !self.janelas.iter().any(|j| unsafe {
+            let mut r: RECT = std::mem::zeroed();
+            IsIconic(j.hwnd) == 0 && IsWindowVisible(j.hwnd) != 0 && GetWindowRect(j.hwnd, &mut r) != 0
+                && r.left < area.right && r.right > area.left && r.top < area.bottom && r.bottom > area.top
+        });
+        if livre != self.dock_livre {
+            self.dock_livre = livre;
+            self.pedir_animacao();
+        }
+    }
+
+    /// Dock: onde cada ícone está agora (centralizado; os vizinhos abrem espaço para quem cresceu).
+    fn layout_dock(&self) -> Vec<(f32, f32, f32)> {
+        let mut v: Vec<(f32, f32, f32)> = Vec::with_capacity(self.botoes.len());
+        let mut total = 0.0;
+        for b in &self.botoes {
+            let (larg, z) = self.anim.get(&b.chave).map(|a| (a.larg, a.zoom)).unwrap_or(((b.rc.right - b.rc.left) as f32, 1.0));
+            v.push((total, total + larg * z, z));
+            total += larg * z;
+        }
+        let mut rc: RECT = unsafe { std::mem::zeroed() };
+        unsafe { GetClientRect(self.hwnd, &mut rc) };
+        let ini = ((rc.right as f32 - total) / 2.0).round();
+        for p in v.iter_mut() {
+            p.0 += ini;
+            p.1 += ini;
+        }
+        v
+    }
+
     // ---------------------------------------------------------------- desenho
     /// Desenha a barra inteira (tudo suavizado) e entrega para a janela.
     fn renderizar(&mut self) {
         if self.escondida_tela_cheia {
+            return;
+        }
+        if self.dock() {
+            self.renderizar_dock();
             return;
         }
         let mut rc: RECT = unsafe { std::mem::zeroed() };
@@ -1105,7 +1413,7 @@ impl App {
                 let b = &self.botoes[i];
                 (b.chave.clone(), b.alvo, b.rc, b.icone, b.ativo, b.aberto)
             };
-            let a = self.anim.get(&chave).copied().unwrap_or(Anim { x: br.left as f32, larg: (br.right - br.left) as f32, hover: 0.0, ativo: 0.0, aparecer: 1.0, press: 0.0 });
+            let a = self.anim.get(&chave).copied().unwrap_or(Anim { x: br.left as f32, larg: (br.right - br.left) as f32, hover: 0.0, ativo: 0.0, aparecer: 1.0, press: 0.0, zoom: 1.0 });
             let sendo_arrastado = arrastado.as_ref().map(|(k, _)| *k == chave).unwrap_or(false);
             let x0 = if sendo_arrastado { arrastado.as_ref().unwrap().1 as f32 } else { a.x };
             let x1 = x0 + a.larg;
@@ -1154,7 +1462,8 @@ impl App {
                     let lado = self.px(self.cfg.orb_tamanho.clamp(18, 44)).min(alt) + self.px(8);
                     let r = RECT { left: ((x0 + x1) / 2.0) as i32 - lado / 2, top: (alt - lado) / 2, right: ((x0 + x1) / 2.0) as i32 + lado / 2, bottom: (alt + lado) / 2 };
                     let copia = copiar_area(&mut t, &r);
-                    self.orb_fundo = Some((r, copia));
+                    let tam_orb = self.px(self.cfg.orb_tamanho.clamp(18, 44)).min(t.h) as f32;
+                    self.orb_fundo = Some((r, copia, af / 2.0, tam_orb));
                     self.pintar_orb(&mut t, (x0 + x1) / 2.0, af / 2.0, a.hover);
                 }
                 Alvo::Janela(_) | Alvo::Fixado(_) => {
@@ -1232,7 +1541,9 @@ impl App {
                         let mut partes = rel.split('|');
                         let hora = partes.next().unwrap_or("").to_string();
                         let data = partes.next().unwrap_or("").to_string();
-                        if self.cfg.mostrar_data && alt >= self.px(34) {
+                        if topo() {
+                            t.texto(&self.texto_relogio_linha(), self.fonte, rint, 1, texto, 1.0);
+                        } else if self.cfg.mostrar_data && alt >= self.px(34) {
                             let meio = alt / 2;
                             let (_, h1) = tela::medir(&hora, self.fonte_peq);
                             t.texto(&hora, self.fonte_peq, RECT { left: rint.left, top: meio - h1, right: rint.right, bottom: meio + 1 }, 1, texto, 1.0);
@@ -1241,6 +1552,10 @@ impl App {
                             t.texto(&hora, self.fonte, rint, 1, texto, 1.0);
                         }
                     }
+                }
+                Alvo::Titulo => {
+                    let r = RECT { left: x0 as i32 + self.px(8), top: 0, right: x1 as i32, bottom: alt };
+                    t.texto(&self.botoes[i].rotulo, self.fonte_titulo, r, 0, texto, 1.0);
                 }
                 Alvo::AreaDeTrabalho => {
                     let c = misturar(misturar(fundo, texto, 0.3), destaque, a.hover);
@@ -1257,34 +1572,150 @@ impl App {
         if self.escondida_tela_cheia {
             return;
         }
-        let (Some(mut t), Some((r, copia))) = (self.tela.take(), self.orb_fundo.take()) else {
+        let (Some(mut t), Some((r, copia, cy_orb, tam_orb))) = (self.tela.take(), self.orb_fundo.take()) else {
             self.renderizar();
             return;
         };
+        let (r, copia, cy, tam) = (r, copia, cy_orb, tam_orb);
         colar_area(&mut t, &r, &copia);
         let hover = self.anim.get("orion").map(|a| a.hover).unwrap_or(0.0);
         let cx = (r.left + r.right) as f32 / 2.0;
-        let cy = t.h as f32 / 2.0;
-        self.pintar_orb(&mut t, cx, cy, hover);
+        self.pintar_orb_tam(&mut t, cx, cy, tam * (1.0 + 0.08 * hover));
         // só o quadradinho da bolinha é atualizado na tela (o resto da barra não é mexido)
         t.mostrar_parte(self.hwnd, self.pos_janela.0, self.pos_janela.1, 255, r);
-        self.orb_fundo = Some((r, copia));
+        self.orb_fundo = Some((r, copia, cy, tam));
         self.tela = Some(t);
     }
 
     fn pintar_orb(&self, t: &mut tela::Tela, cx: f32, cy: f32, hover: f32) {
         let tam = self.px(self.cfg.orb_tamanho.clamp(18, 44)).min(t.h) as f32 * (1.0 + 0.08 * hover);
+        self.pintar_orb_tam(t, cx, cy, tam);
+    }
+
+    fn pintar_orb_tam(&self, t: &mut tela::Tela, cx: f32, cy: f32, tam: f32) {
         let tempo = self.inicio.elapsed().as_secs_f32();
         desenhar_orb(t, cx, cy, tam, self.destaque(), self.orion_modo, self.orion_suave, tempo,
                      self.cfg.orb_respirar, self.escala);
+    }
+
+    /// Dock do estilo Mac: só os ícones num "pílula" centralizada; quem está perto do mouse cresce para cima.
+    fn renderizar_dock(&mut self) {
+        let mut rc: RECT = unsafe { std::mem::zeroed() };
+        unsafe { GetClientRect(self.hwnd, &mut rc) };
+        let (larg, alt_j) = (rc.right.max(1), rc.bottom.max(1));
+        let mut t = match self.tela.take() {
+            Some(t) if t.w == larg && t.h == alt_j => t,
+            _ => tela::Tela::nova(larg, alt_j),
+        };
+        t.limpar();
+        let fundo = cor(&self.cfg.cor_fundo, 0x101010);
+        let destaque = self.destaque();
+        let texto = cor(&self.cfg.cor_texto, 0xffffff);
+        let opac = (self.cfg.opacidade as f32 / 255.0).max(0.004);
+        let alt = self.altura() as f32;
+        let ext = self.extra as f32;
+        let desce = self.descida * (alt + self.margem_dock as f32 + self.px(4) as f32);
+        let base = self.px(self.cfg.tamanho_icone.clamp(16, 48)) as f32;
+        let amp = if self.cfg.mac_ampliar { self.cfg.mac_ampliacao.clamp(1.0, 2.2) } else { 1.0 };
+        let lay = self.layout_dock();
+        let pad = self.px(6) as f32;
+        let meio = larg as f32 / 2.0;
+        let (px0, px1) = match (lay.first(), lay.last()) {
+            (Some(a), Some(b)) => (a.0 - pad, b.1 + pad),
+            _ => (meio - pad, meio + pad),
+        };
+        let (y0, y1) = (ext + desce, ext + alt + desce);
+        let raio = (self.px(self.cfg.cantos_barra.clamp(0, 24)) as f32).min(alt / 2.0);
+        if self.descida < 0.999 {
+            t.caixa(px0, y0, px1, y1, raio, fundo, opac);
+            if self.cfg.linha_topo {
+                t.contorno(px0, y0, px1, y1, raio, misturar(fundo, 0xffffff, 0.16), 0.8);
+            }
+            if self.mouse_x.is_some() && ext > 0.0 {
+                // quase invisível: segura o mouse entre os ícones crescidos (senão ele "cai" no vão e o dock encolhe)
+                t.caixa(px0, 0.0, px1, y0, 0.0, fundo, 0.004);
+            }
+        } else {
+            // escondido: uma faixa quase invisível na beirada da tela chama o dock de volta
+            t.caixa(px0, alt_j as f32 - self.px(2) as f32, px1, alt_j as f32, 0.0, fundo, 0.004);
+        }
+        let arrastado = self.arrasto.as_ref().filter(|a| a.ativo).map(|a| (a.chave.clone(), (a.x - a.ofs) as f32));
+        let mut orb = None;
+        let maior = (base * amp).round() as i32;
+        for (i, b) in self.botoes.iter().enumerate() {
+            let Some(&(lx0, lx1, z)) = lay.get(i) else { break };
+            let a = self.anim.get(&b.chave).copied().unwrap_or(Anim { x: lx0, larg: lx1 - lx0, hover: 0.0, ativo: 0.0, aparecer: 1.0, press: 0.0, zoom: 1.0 });
+            let (x0, x1) = match &arrastado {
+                Some((k, x)) if *k == b.chave => (*x, *x + (lx1 - lx0)),
+                _ => (lx0, lx1),
+            };
+            let cx = (x0 + x1) / 2.0;
+            let some = a.aparecer.clamp(0.0, 1.0);
+            let tam = base * z * (1.0 - 0.12 * a.press);
+            // a base dos ícones fica parada: eles crescem para cima
+            let chao = y0 + (alt + base) / 2.0 + (1.0 - some) * alt * 0.6;
+            let cy = chao - tam / 2.0;
+            match b.alvo {
+                Alvo::Iniciar => {
+                    let q = tam * 0.27;
+                    let gap = (tam * 0.06).max(1.0);
+                    let c = misturar(texto, destaque, a.hover.max(if b.ativo { 1.0 } else { 0.0 }));
+                    for (dx, dy) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                        let qx = cx - q - gap / 2.0 + dx * (q + gap);
+                        let qy = cy - q - gap / 2.0 + dy * (q + gap);
+                        t.caixa(qx, qy, qx + q, qy + q, q * 0.22, misturar(c, destaque, dy * 0.4), 1.0);
+                    }
+                }
+                Alvo::Orion => {
+                    // fundo redondo, para a bolinha ter o mesmo peso dos ícones dos apps
+                    let rf = tam * 0.48;
+                    t.caixa(cx - rf, cy - rf, cx + rf, cy + rf, rf, misturar(fundo, 0x000000, 0.45), 0.95);
+                    t.contorno(cx - rf, cy - rf, cx + rf, cy + rf, rf, destaque, 0.18 + 0.25 * a.hover);
+                    let tam_orb = rf * 2.0;
+                    let lado = (tam_orb * 1.08) as i32 + self.px(6);
+                    let r = RECT { left: cx as i32 - lado / 2, top: cy as i32 - lado / 2, right: cx as i32 + lado / 2, bottom: cy as i32 + lado / 2 };
+                    orb = Some((r, copiar_area(&mut t, &r), cy, tam_orb));
+                    self.pintar_orb_tam(&mut t, cx, cy, tam_orb * (1.0 + 0.08 * a.hover));
+                }
+                Alvo::Janela(_) | Alvo::Fixado(_) => {
+                    // parado: ícone no tamanho exato; crescendo: o maior, reduzido (sem gerar um ícone por tamanho)
+                    let exato = (tam - base).abs() < 0.5;
+                    let pedido = if exato { base as i32 } else { maior };
+                    match tela::icone(b.icone, pedido) {
+                        Some(img) if exato => t.imagem(&img, pedido, pedido, (cx - base / 2.0).round() as i32, (cy - base / 2.0).round() as i32, some),
+                        Some(img) => t.imagem_escalada(&img, pedido, cx - tam / 2.0, cy - tam / 2.0, tam, some),
+                        None => t.caixa(cx - tam / 2.0, cy - tam / 2.0, cx + tam / 2.0, cy + tam / 2.0, tam * 0.22, misturar(fundo, texto, 0.25), some),
+                    }
+                    if b.aberto && arrastado.as_ref().map(|(k, _)| *k != b.chave).unwrap_or(true) {
+                        let r = self.px(2) as f32 * (1.0 + 0.3 * a.ativo);
+                        let py = y1 - self.px(5) as f32;
+                        let c = misturar(misturar(texto, fundo, 0.35), destaque, a.ativo);
+                        t.caixa(cx - r, py - r, cx + r, py + r, r, c, some);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.orb_fundo = orb;
+        t.mostrar(self.hwnd, self.pos_janela.0, self.pos_janela.1, 255);
+        self.tela = Some(t);
     }
 
     fn fonte_peq_icones(&self) -> HFONT {
         self.fonte_peq_ic
     }
 
+    fn indice_em(&self, x: i32, y: i32) -> Option<usize> {
+        if self.dock() {
+            // no dock só os ícones recebem o mouse (o resto é transparente): basta ver o x
+            let xf = x as f32;
+            return self.layout_dock().iter().position(|p| xf >= p.0 && xf < p.1);
+        }
+        self.botoes.iter().position(|b| x >= b.rc.left && x < b.rc.right && y >= b.rc.top && y < b.rc.bottom)
+    }
+
     fn botao_em(&self, x: i32, y: i32) -> Option<Alvo> {
-        self.botoes.iter().find(|b| x >= b.rc.left && x < b.rc.right && y >= b.rc.top && y < b.rc.bottom).map(|b| b.alvo)
+        self.indice_em(x, y).map(|i| self.botoes[i].alvo)
     }
 }
 
@@ -1819,6 +2250,7 @@ fn clique(hwnd: HWND, alvo: Alvo) {
             }
         }
         Alvo::AreaDeTrabalho => apertar(&[VK_LWIN, b'D' as u16]),
+        Alvo::Titulo => {}
         Alvo::Tray(i) => {
             if let Some(k) = com_app(|a| a.cfg.bandeja_fixos.get(i).cloned()).flatten() {
                 bandeja::clicar_chave(&k, false);
@@ -1979,7 +2411,8 @@ fn clique_direito(hwnd: HWND, alvo: Option<Alvo>) {
             let ocultos = c.ocultos.clone();
             let mut v = vec![
                 I::sub("Estilo", "\u{E771}", vec![I::marca(30, "Windows 10", c.estilo == "win10" && !c.mostrar_rotulos),
-                       I::marca(31, "Windows 11", c.estilo == "win11"), I::marca(32, "Clássico (com nomes)", c.estilo == "win10" && c.mostrar_rotulos)]),
+                       I::marca(31, "Windows 11", c.estilo == "win11"), I::marca(32, "Clássico (com nomes)", c.estilo == "win10" && c.mostrar_rotulos),
+                       I::marca(37, "Mac (dock e barra em cima)", c.estilo == "mac")]),
                 I::sub("Posição", "\u{E8A0}", vec![I::marca(33, "Embaixo", c.posicao != "cima"), I::marca(34, "Em cima", c.posicao == "cima")]),
                 I::sub("Ícones", "\u{E8A9}", vec![I::marca(35, "Na esquerda", c.alinhamento != "centro"), I::marca(36, "No centro", c.alinhamento == "centro")]),
                 I::sub("Aparência", "\u{E790}", vec![
@@ -2016,7 +2449,10 @@ fn clique_direito(hwnd: HWND, alvo: Option<Alvo>) {
                     }
                     unsafe { DestroyWindow(hwnd); }
                 }
-                30 | 31 | 32 => { com_app(|a| { a.usar_preset(["win10", "win11", "classico"][r - 30]); a.salvar_config(); a.aplicar_config(); }); }
+                30 | 31 | 32 | 37 => {
+                    let nome = match r { 31 => "win11", 32 => "classico", 37 => "mac", _ => "win10" };
+                    com_app(|a| { a.usar_preset(nome); a.salvar_config(); a.recarregar_memoria(); a.aplicar_config(); });
+                }
                 33 => { com_app(|a| a.mudar(|c| c.posicao = "baixo".into())); }
                 34 => { com_app(|a| a.mudar(|c| c.posicao = "cima".into())); }
                 35 => { com_app(|a| a.mudar(|c| c.alinhamento = "esquerda".into())); }
@@ -2256,6 +2692,7 @@ unsafe fn wndproc_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
                             a.montar();
                         }
                         a.conferir_tela_cheia();
+                        a.conferir_dock_livre();
                         if a.cfg.substituir_barra_windows {
                             // o Windows às vezes mostra a barra dele de novo (ex.: depois de trocar de resolução)
                             let mut voltou = false;
@@ -2333,6 +2770,15 @@ unsafe fn wndproc_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
                         a.renderizar();
                     });
                 }
+                T_OCULTAR => {
+                    KillTimer(hwnd, T_OCULTAR);
+                    com_app(|a| {
+                        if a.mouse_x.is_none() && a.arrasto.is_none() && a.dock_mostrar {
+                            a.dock_mostrar = false;
+                            a.pedir_animacao();
+                        }
+                    });
+                }
                 T_TELA => {
                     KillTimer(hwnd, T_TELA);
                     com_app(|a| a.conferir_tela_cheia());
@@ -2347,6 +2793,7 @@ unsafe fn wndproc_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
                 }
                 T_CONFIG => {
                     let mudou = com_app(|a| {
+                        a.cuidar_topo(); // a barra de cima caiu? abre de novo
                         let m = a.ler_config();
                         if m {
                             a.aplicar_config();
@@ -2374,6 +2821,20 @@ unsafe fn wndproc_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
                     let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                     TrackMouseEvent(&mut t);
                     a.rastreando_mouse = true;
+                }
+                if a.dock() {
+                    // a ampliação segue o mouse; mexeu no dock escondido: ele volta
+                    if a.mouse_x != Some(x) {
+                        a.mouse_x = Some(x);
+                        if a.cfg.mac_ampliar {
+                            a.pedir_animacao();
+                        }
+                    }
+                    if !a.dock_mostrar {
+                        a.dock_mostrar = true;
+                        a.pedir_animacao();
+                    }
+                    KillTimer(hwnd, T_OCULTAR);
                 }
                 // arrastar um app: passa de 6 px e ele "solta" da barra e segue o mouse
                 let limiar = a.px(6);
@@ -2421,6 +2882,10 @@ unsafe fn wndproc_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
             com_app(|a| {
                 a.hover = None;
                 a.rastreando_mouse = false;
+                a.mouse_x = None;
+                if a.dock() && a.cfg.dock_ocultar {
+                    SetTimer(hwnd, T_OCULTAR, 700, None);
+                }
                 a.pedir_animacao();
             });
             0
@@ -2429,10 +2894,12 @@ unsafe fn wndproc_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
             let x = (lp & 0xffff) as i16 as i32;
             let y = ((lp >> 16) & 0xffff) as i16 as i32;
             com_app(|a| {
-                if let Some(b) = a.botoes.iter().find(|b| x >= b.rc.left && x < b.rc.right && y >= b.rc.top && y < b.rc.bottom) {
-                    a.pressionado = Some(b.chave.clone());
-                    if matches!(b.alvo, Alvo::Janela(_) | Alvo::Fixado(_) | Alvo::Tray(_)) {
-                        a.arrasto = Some(Arrasto { chave: b.chave.clone(), ofs: x - b.rc.left, inicio: x, x, ativo: false });
+                if let Some(i) = a.indice_em(x, y) {
+                    let esq = if a.dock() { a.layout_dock()[i].0 as i32 } else { a.botoes[i].rc.left };
+                    let (chave, alvo) = (a.botoes[i].chave.clone(), a.botoes[i].alvo);
+                    a.pressionado = Some(chave.clone());
+                    if matches!(alvo, Alvo::Janela(_) | Alvo::Fixado(_) | Alvo::Tray(_)) {
+                        a.arrasto = Some(Arrasto { chave, ofs: x - esq, inicio: x, x, ativo: false });
                         SetCapture(hwnd);
                     }
                     a.pedir_animacao();
@@ -2588,6 +3055,9 @@ unsafe fn wndproc_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
             bandeja::parar();
             painel::ao_fechar_barra();
             com_app(|a| {
+                if let Some(mut f) = a.filho.take() {
+                    let _ = f.kill();
+                }
                 a.devolver_windows();
                 if a.appbar {
                     let mut d: APPBARDATA = std::mem::zeroed();
@@ -2609,12 +3079,13 @@ unsafe fn wndproc_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
 fn main() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        // uma barra só
-        let mutex = CreateMutexW(std::ptr::null(), 1, w("OrionBarra_unica").as_ptr());
+        let args: Vec<String> = std::env::args().collect();
+        TOPO.store(args.iter().any(|a| a == "--topo"), Ordering::SeqCst);
+        // uma barra só (e uma barra de cima só)
+        let mutex = CreateMutexW(std::ptr::null(), 1, w(if topo() { "OrionBarra_topo" } else { "OrionBarra_unica" }).as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
             return;
         }
-        let args: Vec<String> = std::env::args().collect();
         // --restaurar: só devolve a barra do Windows (o Orion usa se algo der errado)
         if args.iter().any(|a| a == "--restaurar") {
             let cfg = args.iter().skip(1).find(|a| !a.starts_with("--")).map(PathBuf::from)
@@ -2650,7 +3121,7 @@ fn main() {
             std::env::current_exe().unwrap_or_default().with_file_name("barra.json")
         });
         let inst = GetModuleHandleW(std::ptr::null());
-        let classe = w(CLASSE);
+        let classe = w(if topo() { CLASSE_TOPO } else { CLASSE });
         let wc = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(wndproc),
@@ -2720,6 +3191,18 @@ fn main() {
             orb_fundo: None,
             destaque_win: destaque_do_windows(),
             pos_janela: (0, 0),
+            cru: Config::default(),
+            extra: 0,
+            margem_dock: 0,
+            mouse_x: None,
+            dock_mostrar: true,
+            descida: 0.0,
+            titulo_app: String::new(),
+            nomes_apps: HashMap::new(),
+            fonte_titulo: 0,
+            filho: None,
+            filho_vezes: 0,
+            dock_livre: false,
         };
         sistema::iniciar_com();
         BARRA_HWND.store(hwnd, Ordering::SeqCst);
@@ -2741,6 +3224,7 @@ fn main() {
         app.posicionar();
         app.atualizar_janelas();
         app.montar();
+        app.cuidar_topo();
         APP.with(|a| *a.borrow_mut() = Some(app));
         bandeja::ao_soltar(soltar_na_barra);
         if setinha {

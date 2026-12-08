@@ -281,6 +281,64 @@ impl Tela {
         }
     }
 
+    /// Imagem quadrada pré-multiplicada (`lado` px) desenhada em outro tamanho (`tam`, com fração), bilinear.
+    /// Usada na ampliação do dock: um ícone grande serve para todos os tamanhos da animação.
+    pub fn imagem_escalada(&mut self, img: &[u32], lado: i32, x: f32, y: f32, tam: f32, a: f32) {
+        if lado <= 0 || tam < 1.0 || img.len() < (lado * lado) as usize {
+            return;
+        }
+        let (w, h) = (self.w, self.h);
+        let k = a.clamp(0.0, 1.0);
+        let esc = lado as f32 / tam;
+        let max = (lado - 1) as f32;
+        let (x0, x1) = ((x.floor() as i32).max(0), ((x + tam).ceil() as i32).min(w));
+        let (y0, y1) = ((y.floor() as i32).max(0), ((y + tam).ceil() as i32).min(h));
+        let px = self.pixels();
+        for ty in y0..y1 {
+            let sy = (ty as f32 + 0.5 - y) * esc - 0.5;
+            if sy < -0.5 || sy > max + 0.5 {
+                continue;
+            }
+            let sy = sy.clamp(0.0, max);
+            let iy = sy as i32;
+            let fy = sy - iy as f32;
+            let iy1 = (iy + 1).min(lado - 1);
+            for tx in x0..x1 {
+                let sx = (tx as f32 + 0.5 - x) * esc - 0.5;
+                if sx < -0.5 || sx > max + 0.5 {
+                    continue;
+                }
+                let sx = sx.clamp(0.0, max);
+                let ix = sx as i32;
+                let fx = sx - ix as f32;
+                let ix1 = (ix + 1).min(lado - 1);
+                let q = [(img[(iy * lado + ix) as usize], (1.0 - fx) * (1.0 - fy)), (img[(iy * lado + ix1) as usize], fx * (1.0 - fy)),
+                         (img[(iy1 * lado + ix) as usize], (1.0 - fx) * fy), (img[(iy1 * lado + ix1) as usize], fx * fy)];
+                let mut s = [0f32; 4];
+                for (v, p) in q {
+                    if v >> 24 == 0 {
+                        continue;
+                    }
+                    for (c, sc) in s.iter_mut().enumerate() {
+                        *sc += ((v >> (c * 8)) & 0xff) as f32 * p;
+                    }
+                }
+                let sa = s[3] * k;
+                if sa < 0.5 {
+                    continue;
+                }
+                let d = &mut px[(ty * w + tx) as usize];
+                let inv = 1.0 - sa / 255.0;
+                let mut out = 0u32;
+                for (c, sc) in s.iter().enumerate() {
+                    let dv = ((*d >> (c * 8)) & 0xff) as f32;
+                    out |= ((sc * k + dv * inv).round().min(255.0) as u32) << (c * 8);
+                }
+                *d = out;
+            }
+        }
+    }
+
     /// Máscara de cobertura (texto/glifo) pintada com uma cor.
     pub fn mascara(&mut self, m: &[u8], mw: i32, mh: i32, x: i32, y: i32, c: u32, a: f32) {
         let (r, g, b) = canais(c);

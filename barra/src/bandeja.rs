@@ -290,12 +290,40 @@ pub fn manter_na_frente() {
 /// "Shell_TrayWnd": pela nossa, o Explorer responde "ok" mas não muda a área útil (janelas maximizadas
 /// ficavam no tamanho antigo quando a barra mudava de altura/modo).
 pub fn com_explorer_na_frente(f: impl FnOnce()) {
-    let h = BANDEJA.with(|b| *b.borrow());
-    if h != 0 {
-        unsafe { SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+    // a nossa bandeja falsa e a da barra de cima do estilo Mac (outro processo) saem da frente por um instante
+    let nossa = BANDEJA.with(|b| *b.borrow());
+    let falsas = bandejas_falsas();
+    unsafe {
+        for &h in &falsas {
+            SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        f();
+        for &h in &falsas {
+            if h != nossa {
+                SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
     }
-    f();
     manter_na_frente();
+}
+
+/// "Shell_TrayWnd" que não são do Explorer (as bandejas falsas do Orion).
+fn bandejas_falsas() -> Vec<HWND> {
+    let mut v = vec![];
+    unsafe {
+        let mut explorer = 0;
+        GetWindowThreadProcessId(GetShellWindow(), &mut explorer);
+        let mut h = FindWindowExW(0, 0, w("Shell_TrayWnd").as_ptr(), std::ptr::null());
+        while h != 0 {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, &mut pid);
+            if pid != explorer {
+                v.push(h);
+            }
+            h = FindWindowExW(0, h, w("Shell_TrayWnd").as_ptr(), std::ptr::null());
+        }
+    }
+    v
 }
 
 pub fn parar() {
