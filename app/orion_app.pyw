@@ -22,6 +22,17 @@ from ctypes import wintypes
 _DADOS = Path(__file__).resolve().parent.parent / "dados"
 _PEDIDO_CONFIG = _DADOS / "abrir_config.pedido"
 
+# --- reiniciar: a cópia nova espera a antiga fechar antes de pegar o lugar dela ---
+if "--esperar" in sys.argv:
+    try:
+        _pid_antigo = int(sys.argv[sys.argv.index("--esperar") + 1])
+        _h = ctypes.windll.kernel32.OpenProcess(0x00100000, False, _pid_antigo)   # SYNCHRONIZE
+        if _h:
+            ctypes.windll.kernel32.WaitForSingleObject(_h, 20000)
+            ctypes.windll.kernel32.CloseHandle(_h)
+    except (ValueError, IndexError):
+        pass
+
 # --- só uma cópia aberta por vez: abrir de novo = abrir as Configurações do que já está rodando ---
 _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "ORION_APP_UNICO")
 if ctypes.windll.kernel32.GetLastError() == 183:
@@ -62,6 +73,8 @@ except Exception:
 import config          # noqa: E402
 import jarvis as J     # noqa: E402
 import orion_sons as SONS  # noqa: E402
+import orion_barra as BARRA  # noqa: E402
+BARRA_ESTADO = BARRA.Estado()
 
 ARQ_PID = J.DADOS / "orion.pid"
 ARQ_PID.write_text(str(os.getpid()))
@@ -136,6 +149,12 @@ def responder(comando, direto=False):
         J.falar("Desligando. Até mais.")
         SONS.tocar("desligar", esperar=True)
         E.sair = True
+        return False
+    if re.search(r"\breinici\w*\s+(o\s+)?(orion|assistente|voce|você)\b", comando.lower()):
+        J.log(f"REINICIAR por: {comando}")
+        estado("falando", comando, "Reiniciando. Já volto.")
+        J.falar("Reiniciando. Já volto.")
+        reiniciar_orion()
         return False
     if J.eh_dispensa(comando):
         J.log(f"DISPENSADO por: {comando}")
@@ -401,6 +420,7 @@ def loop_voz():
         APP.ouvido = ouvido
     J.RECURSOS.iniciar_relogio(avisar_lembrete)
     J.EXTRAS.iniciar_vigia(avisar)
+    threading.Thread(target=BARRA.ao_iniciar_orion, daemon=True).start()   # barra do Orion (se estiver ligada)
     estado("falando", "", f"{config.NOME_ASSISTENTE} online.")
     J.falar(f"{config.NOME_ASSISTENTE} online.")
     estado("dormindo", "", "")
@@ -716,10 +736,16 @@ class App:
         não "X ms depois de terminar" (assim não acumula atraso nem fica irregular)."""
         try:
             self._quadro()
+            modo = E.modo
+            BARRA_ESTADO.enviar(modo, self._nivel_alvo(time.perf_counter(), modo) if modo == "falando" else 0.0)
         except Exception as e:
             J.log(f"erro na animação: {e!r}")
         if E.sair:
-            self.root.after(300, self.root.destroy)
+            if not getattr(self, "_barra_parada", False):
+                self._barra_parada = True
+                # a barra é do Orion: fecha junto (e a do Windows volta)
+                threading.Thread(target=BARRA.parar, daemon=True).start()
+            self.root.after(600, self.root.destroy)
             return
         agora = time.perf_counter()
         if not self.visivel:
@@ -738,18 +764,31 @@ class App:
         self.root.after(max(1, int((self.t_alvo - agora) * 1000)), self.quadro)
 
     def _quadro(self):
-        if _PEDIDO_CONFIG.exists():          # abriram o Orion.exe de novo -> mostra as Configurações
+        if _PEDIDO_CONFIG.exists():          # abriram o Orion.exe de novo (ou a barra pediu) -> mostra as Configurações
+            pagina = ""
             try:
+                pagina = _PEDIDO_CONFIG.read_text(encoding="utf-8").strip()
                 _PEDIDO_CONFIG.unlink()
             except Exception:
                 pass
-            E.abrir_config = True
+            if pagina == "reiniciar":           # pedido da barra (menu da bolinha / do Iniciar)
+                reiniciar_orion()
+                return
+            E.abrir_config = pagina if pagina and pagina not in ("1", "ide", "orion_code") else True
         if E.pedir_pausa:
             E.pedir_pausa = False
             self.alternar_pausa()
         if E.abrir_config:
+            pagina = E.abrir_config if isinstance(E.abrir_config, str) else None
             E.abrir_config = False
             self.abrir_config()
+            if pagina:
+                try:
+                    import orion_config_ui as U
+                    if U._janela is not None:
+                        U._janela.mostrar(pagina)
+                except Exception:
+                    pass
         if self.menu_pedido:                 # clique direito na galáxia
             self.menu_pedido = False
             self.menu.tk_popup(*self.root.winfo_pointerxy())
@@ -1002,6 +1041,21 @@ class App:
                 pass
 
 
+def reiniciar_orion():
+    """Abre uma cópia nova do Orion (que espera esta fechar) e fecha esta. A barra fecha junto e a nova abre de novo."""
+    import subprocess
+    try:
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--esperar", str(os.getpid())],
+                         cwd=str(Path(__file__).resolve().parent),
+                         creationflags=0x00000008 | 0x00000200)   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    except Exception as e:
+        J.log(f"não consegui reiniciar: {e!r}")
+        return False
+    J.log("reiniciando o Orion")
+    E.sair = True
+    return True
+
+
 # ============================================================
 #  ÍCONE PERTO DO RELÓGIO
 # ============================================================
@@ -1027,11 +1081,16 @@ def iniciar_bandeja():
         E.sair = True
         icon.stop()
 
+    def reiniciar(icon, item):
+        if reiniciar_orion():
+            icon.stop()
+
     menu = pystray.Menu(
         pystray.MenuItem("Falar com o Orion", chamar, default=True),
         pystray.MenuItem("Configurações", configs),
         pystray.MenuItem(lambda i: "Retomar escuta" if E.pausado else "Pausar escuta", pausar),
         pystray.Menu.SEPARATOR,
+        pystray.MenuItem("Reiniciar o Orion", reiniciar),
         pystray.MenuItem("Sair", sair),
     )
     icone = pystray.Icon("orion", img, "Orion", menu)

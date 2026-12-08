@@ -1873,7 +1873,7 @@ GRUPOS = {
     "cronometro": (r"cronometro|quanto tempo (passou|faz|ja)", ["cronometro"]),
     "encomendas": (r"encomenda|rastre|pacote|correios|entrega|pedido|chegou|codigo de rastreio",
                    ["rastrear_encomenda", "esquecer_encomenda"]),
-    "whatsapp": (r"whats|zap|mensagem|manda (pro|pra|para)|avisa (o|a|pro|pra)|contato|numero",
+    "whatsapp": (r"whats|zap|mensagem|manda (pro|pra|para)|avisa (o|a|pro|pra)|contato|(o|meu|seu) numero d|numero de telefone",
                  ["mandar_whatsapp", "salvar_contato", "listar_contatos"]),
     "email": (r"e-?mail|gmail|caixa de entrada|inbox", ["ler_emails"]),
     "notificacoes": (r"notifica", ["ler_notificacoes"]),

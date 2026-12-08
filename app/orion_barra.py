@@ -1,0 +1,255 @@
+"""
+Barra de tarefas do Orion (o programa fica em barra/orion_barra.exe, feito em Rust).
+
+- Opcional: só abre se BARRA_ATIVA estiver ligada nas Configurações.
+- Customização fica em dados/barra.json (a barra relê sozinha quando o arquivo muda).
+- O Orion manda o estado dele (dormindo/ouvindo/pensando/falando + volume da voz) para a bolinha pulsar.
+- Se algo der errado, restaurar_windows() devolve a barra do Windows do jeito que estava.
+"""
+import ctypes
+import json
+import os
+import subprocess
+import time
+
+import config
+import orion_caminhos as C
+
+EXE = C.RAIZ / "barra" / "orion_barra.exe"
+ARQ = C.DADOS / "barra.json"
+ARQ_ANTES = C.DADOS / "barra_windows_antes.txt"
+WM_ESTADO = 0x8000 + 1
+WM_FECHAR = 0x8000 + 2
+SEM_JANELA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+MODOS = {"dormindo": 0, "ouvindo": 1, "pensando": 2, "falando": 3}
+
+PRESETS = {
+    "win10": {
+        "estilo": "win10", "alinhamento": "esquerda", "altura": 40, "mostrar_rotulos": False, "cantos": 0,
+        "tamanho_icone": 24, "cor_fundo": "#101010", "cor_botao_hover": "#2b2b2b", "cor_botao_ativo": "#333333",
+        "mostrar_data": True, "menu_posicao": "barra",
+    },
+    "win11": {
+        "estilo": "win11", "alinhamento": "centro", "altura": 48, "mostrar_rotulos": False, "cantos": 4,
+        "tamanho_icone": 24, "cor_fundo": "#1c1c1c", "cor_botao_hover": "#2d2d2d", "cor_botao_ativo": "#2d2d2d",
+        "mostrar_data": True, "menu_posicao": "centro",
+    },
+    "classico": {
+        "estilo": "win10", "alinhamento": "esquerda", "altura": 40, "mostrar_rotulos": True, "cantos": 0,
+        "tamanho_icone": 20, "cor_fundo": "#101010", "cor_botao_hover": "#2b2b2b", "cor_botao_ativo": "#383838",
+        "mostrar_data": True, "menu_posicao": "barra",
+    },
+}
+PADRAO = {
+    **PRESETS["win10"], "posicao": "baixo", "largura_botao": 170, "cor_destaque": "#60cdff", "cor_texto": "#ffffff",
+    "opacidade": 255, "botao_iniciar": True, "orion_na_barra": True, "mostrar_relogio": True,
+    "mostrar_segundos": False, "mostrar_area_de_trabalho": True, "substituir_barra_windows": True,
+    "atalho_orion": "ctrl+alt+o", "fixados": [], "mostrar_bandeja": True, "animacoes": True,
+    "menu_ativo": True, "menu_tecla_windows": True, "menu_largura": 640, "menu_altura": 700, "menu_colunas": 6,
+    "menu_mostrar_todos": True, "menu_fixados": [], "usar_destaque_windows": False, "efeito_vidro": False,
+    "flutuante": False, "margem": 8, "cantos_barra": 10, "linha_topo": True, "indicador": "linha",
+    "mostrar_setinha": True, "velocidade_animacao": 1.0, "orb_tamanho": 30, "orb_respirar": True,
+    "ocultos": [], "bandeja_fixos": [],
+    "clique_meio_fecha": True, "relogio_12h": False, "mostrar_dia_semana": False, "ocultar_tela_cheia": True,
+    "rodinha_troca_janela": False, "menu_cantos": 10, "menu_opacidade": 251, "menu_pesquisa_web": True,
+}
+
+
+def ler():
+    try:
+        return {**PADRAO, **json.loads(ARQ.read_text(encoding="utf-8"))}
+    except Exception:
+        return dict(PADRAO)
+
+
+def salvar(**valores):
+    d = ler()
+    d.update(valores)
+    d["atalho_orion"] = config.ATALHO_CHAMAR or "ctrl+alt+o"
+    ARQ.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+    return d
+
+
+def aplicar_preset(nome):
+    return salvar(**PRESETS.get(nome, PRESETS["win10"]))
+
+
+def _janela():
+    try:
+        return ctypes.windll.user32.FindWindowW("OrionBarra", None)
+    except Exception:
+        return 0
+
+
+def rodando():
+    return bool(_janela())
+
+
+def iniciar():
+    if not EXE.exists():
+        return "Não achei o programa da barra (barra/orion_barra.exe)."
+    if rodando():
+        return "A barra do Orion já está aberta."
+    novo = EXE.with_name("orion_barra_novo.exe")   # atualização deixada enquanto a barra estava aberta
+    if novo.exists():
+        try:
+            novo.replace(EXE)
+        except OSError:
+            pass
+    salvar()                                  # garante o arquivo de configuração e o atalho atual
+    # --pai: se o Orion fechar (ou travar e morrer), a barra fecha sozinha e devolve a do Windows
+    subprocess.Popen([str(EXE), str(ARQ), "--pai", str(os.getpid())], cwd=str(EXE.parent), creationflags=SEM_JANELA)
+    return "Barra do Orion ligada."
+
+
+def parar():
+    h = _janela()
+    if h:
+        ctypes.windll.user32.PostMessageW(h, WM_FECHAR, 0, 0)
+        for _ in range(20):
+            time.sleep(0.1)
+            if not rodando():
+                break
+    if rodando() or _processo_vivo():
+        # travou: fecha à força (o Windows libera tudo que era dela)
+        subprocess.run(["taskkill", "/IM", EXE.name, "/F"], capture_output=True, creationflags=SEM_JANELA)
+        time.sleep(0.3)
+    restaurar_windows()
+    return "Barra do Orion desligada. A do Windows voltou."
+
+
+class _PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [("dwSize", ctypes.c_ulong), ("cntUsage", ctypes.c_ulong), ("th32ProcessID", ctypes.c_ulong),
+                ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", ctypes.c_ulong),
+                ("cntThreads", ctypes.c_ulong), ("th32ParentProcessID", ctypes.c_ulong),
+                ("pcPriClassBase", ctypes.c_long), ("dwFlags", ctypes.c_ulong), ("szExeFile", ctypes.c_wchar * 260)]
+
+
+def _processo_vivo():
+    """Vê se o orion_barra.exe está rodando direto pelo Windows, sem abrir o tasklist
+    (abrir processo a cada poucos segundos fazia o cursor piscar com o "carregando")."""
+    try:
+        k = ctypes.windll.kernel32
+        k.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+        snap = k.CreateToolhelp32Snapshot(0x2, 0)          # TH32CS_SNAPPROCESS
+        if not snap or snap == ctypes.c_void_p(-1).value:
+            return False
+        try:
+            e = _PROCESSENTRY32W()
+            e.dwSize = ctypes.sizeof(e)
+            ok = k.Process32FirstW(ctypes.c_void_p(snap), ctypes.byref(e))
+            alvo = EXE.name.lower()
+            while ok:
+                if e.szExeFile.lower() == alvo:
+                    return True
+                ok = k.Process32NextW(ctypes.c_void_p(snap), ctypes.byref(e))
+        finally:
+            k.CloseHandle(ctypes.c_void_p(snap))
+    except Exception:
+        pass
+    return False
+
+
+def _barra_windows_escondida():
+    try:
+        h = ctypes.windll.user32.FindWindowW("Shell_TrayWnd", None)
+        return bool(h) and not ctypes.windll.user32.IsWindowVisible(h)
+    except Exception:
+        return False
+
+
+def restaurar_windows():
+    """Devolve a barra do Windows se ela ficou escondida (ex.: a do Orion fechou de um jeito estranho)."""
+    if rodando():
+        return
+    if ARQ_ANTES.exists() and EXE.exists():
+        subprocess.run([str(EXE), "--restaurar", str(ARQ)], cwd=str(EXE.parent), timeout=10,
+                       creationflags=SEM_JANELA)
+    else:
+        try:
+            u = ctypes.windll.user32
+            for classe in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+                h = u.FindWindowW(classe, None)
+                if h:
+                    u.ShowWindow(h, 8)            # SW_SHOWNA
+        except Exception:
+            pass
+
+
+class Estado:
+    """Manda o estado do Orion para a bolinha da barra (só quando muda; a barra anima sozinha)."""
+
+    def __init__(self):
+        self.h, self.busca, self.ultimo = 0, 0.0, None
+
+    def enviar(self, modo, nivel=0.0):
+        if not getattr(config, "BARRA_ATIVA", False):
+            return
+        agora = time.monotonic()
+        if not self.h or agora - self.busca > 3:
+            self.h, self.busca = _janela(), agora
+        if not self.h:
+            return
+        m = MODOS.get(modo, 0)
+        n = int(max(0.0, min(1.0, nivel)) * 100) if m == 3 else 0
+        n -= n % 5                                # mudanças pequenas de volume não viram mensagem
+        if (m, n) == self.ultimo:
+            return
+        self.ultimo = (m, n)
+        if not ctypes.windll.user32.PostMessageW(self.h, WM_ESTADO, m, n):
+            self.h = 0
+
+
+def ao_iniciar_orion():
+    """Chamado quando o Orion abre: liga a barra se estiver ativada, ou conserta a do Windows se ficou escondida.
+    Depois fica de olho: se a barra cair, devolve a do Windows e liga a do Orion de novo."""
+    try:
+        if getattr(config, "BARRA_ATIVA", False):
+            iniciar()
+        else:
+            restaurar_windows()
+    except Exception:
+        pass
+    quedas = []
+    while True:
+        time.sleep(4)
+        try:
+            marca = ARQ.with_name("barra_fechada.txt")
+            if marca.exists():            # você fechou pelo menu dela: fica desligada
+                marca.unlink(missing_ok=True)
+                config.salvar(BARRA_ATIVA=False)
+                restaurar_windows()
+                continue
+            if not getattr(config, "BARRA_ATIVA", False) or rodando():
+                continue
+            if _processo_vivo():          # está abrindo/fechando agora
+                continue
+            agora = time.time()
+            quedas = [q for q in quedas if agora - q < 120]
+            if len(quedas) >= 3:          # caiu 3 vezes em 2 min: deixa a do Windows e para de tentar
+                if _barra_windows_escondida():   # só mexe se a do Windows ainda estiver sumida
+                    restaurar_windows()
+                continue
+            restaurar_windows()
+            quedas.append(agora)
+            iniciar()
+        except Exception:
+            pass
+
+
+def barra_de_tarefas(acao="ligar", estilo=""):
+    """Ferramenta de voz: ligar/desligar a barra e trocar o estilo (win10, win11, classico)."""
+    a = (acao or "").lower()
+    msgs = []
+    if estilo:
+        e = estilo.lower().replace(" ", "")
+        nome = "win11" if "11" in e else "classico" if "class" in e or "rotul" in e else "win10"
+        aplicar_preset(nome)
+        msgs.append(f"Estilo {'Windows 11' if nome == 'win11' else 'clássico' if nome == 'classico' else 'Windows 10'} aplicado.")
+    if a.startswith(("desl", "tira", "fecha", "remove", "volta")):
+        config.salvar(BARRA_ATIVA=False)
+        msgs.append(parar())
+    elif a.startswith(("lig", "ativ", "abre", "mostra", "coloca")) or not msgs:
+        config.salvar(BARRA_ATIVA=True)
+        msgs.append(iniciar())
+    return " ".join(msgs)

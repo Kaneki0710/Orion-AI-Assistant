@@ -158,7 +158,7 @@ def _limpar_resposta(texto, modelo=""):
 MODELO_LEVE = ("groq", "openai/gpt-oss-20b")
 
 
-def chat(_leve=False, **dados):
+def chat(_leve=False, _limpar=True, **dados):
     """Tenta os modelos em ordem. Se um bater o limite, passa para o próximo na hora.
     _leve=True: pergunta simples, começa pelo modelo menor (sobra mais cota do grande para o resto)."""
     ordem = list(config.MODELOS)
@@ -212,7 +212,7 @@ def chat(_leve=False, **dados):
                 print(f"   🧠 usando {provedor}: {modelo}")
                 ULTIMO_MODELO[0] = modelo
             msg = r["choices"][0]["message"]
-            if msg.get("content"):
+            if msg.get("content") and _limpar:     # a limpeza é para a voz
                 msg["content"] = _limpar_resposta(msg["content"], modelo)
             return r
         # todos no limite: espera o que libera primeiro, se for rápido
@@ -296,6 +296,7 @@ def prompt_sistema(grupos=None):
         else "A fala é com você (acabou de te chamar): nunca responda IGNORAR.",
     ]
     partes += [REGRAS_GRUPO[g] for g in sorted(grupos) if g in REGRAS_GRUPO]
+    partes += [REGRAS_GRUPO_EXTRA[g] for g in sorted(grupos) if g in REGRAS_GRUPO_EXTRA]
     if grupos & COM_PASTAS:
         partes.append(f"Pastas liberadas: {', '.join(_raizes())}. Pasta nova: adicionar_pasta (com confirmação).")
     partes.append(EXTRAS.regras_para(grupos))
@@ -2218,6 +2219,20 @@ FERRAMENTAS.extend(EXTRAS.FERRAMENTAS)
 GRUPOS.update(EXTRAS.GRUPOS)
 SIMPLES |= EXTRAS.SIMPLES
 
+# Barra de tarefas do Orion
+import orion_barra as BARRA  # noqa: E402
+FUNCOES["barra_de_tarefas"] = BARRA.barra_de_tarefas
+FERRAMENTAS.append({"type": "function", "function": {
+    "name": "barra_de_tarefas",
+    "description": "Liga/desliga a barra de tarefas do Orion (troca a do Windows) e muda o estilo: win10, win11 ou "
+                   "classico (com o nome das janelas).",
+    "parameters": {"type": "object", "properties": {
+        "acao": {"type": "string", "enum": ["ligar", "desligar"]},
+        "estilo": {"type": "string", "enum": ["", "win10", "win11", "classico"]}}, "required": ["acao"]}}})
+GRUPOS["barra"] = (r"barra de tarefas|taskbar|barra do orion|barra do windows", ["barra_de_tarefas"])
+SIMPLES.add("barra_de_tarefas")
+REGRAS_GRUPO_EXTRA = {}
+
 
 def _ferramentas_para(texto):
     norm = _normalizar(texto)
@@ -2619,6 +2634,7 @@ class Ouvido:
         blocos, gravando, silencio = [], False, 0.0
         calib = []
         rec = None
+        pico, parcial, parcial_t = 0.0, "", 0.0
         while True:
             dados = bytes(s.read(BLOCO)[0])
             if FALANDO.is_set():           # não escuta a própria voz
@@ -2638,6 +2654,7 @@ class Ouvido:
             if not gravando:
                 if v > limiar:
                     gravando, silencio = True, 0.0
+                    pico, parcial, parcial_t = v, "", time.time()
                     blocos = list(antes) + [dados]
                     rec = PORTEIRO.reconhecedor() if PORTEIRO else None
                     if rec:
@@ -2648,10 +2665,27 @@ class Ouvido:
                     antes.append(dados)
             else:
                 blocos.append(dados)
+                # fim da fala: o volume caiu bem em relação à SUA voz (funciona mesmo com ventilador, música
+                # ou jogo ao fundo, que antes nunca deixavam ficar "em silêncio")
+                if v > pico:
+                    pico = v
+                else:
+                    pico = max(pico * 0.985, limiar)          # o pico vai baixando devagar
+                quieto = v <= max(limiar * 0.6, pico * 0.22)
+                silencio = silencio + 0.1 if quieto else 0.0
                 if rec:
-                    rec.AcceptWaveform(dados)
-                silencio = 0.0 if v > limiar * 0.6 else silencio + 0.1
-                if silencio >= config.SILENCIO_PARA_PARAR or len(blocos) * 0.1 > config.TEMPO_MAXIMO_FALA:
+                    # e pelas palavras: se nenhuma palavra nova chega há um tempo, você terminou
+                    if rec.AcceptWaveform(dados):
+                        parcial_t = time.time()
+                    else:
+                        try:
+                            p = json.loads(rec.PartialResult()).get("partial", "")
+                        except Exception:
+                            p = parcial
+                        if p != parcial:
+                            parcial, parcial_t = p, time.time()
+                parou_palavras = rec is not None and parcial and time.time() - parcial_t > 1.4 and len(blocos) > 12
+                if silencio >= config.SILENCIO_PARA_PARAR or parou_palavras or len(blocos) * 0.1 > config.TEMPO_MAXIMO_FALA:
                     duracao = len(blocos) * 0.1 - silencio
                     if duracao >= 0.4:
                         local = None
@@ -3066,6 +3100,11 @@ def eh_dispensa(texto):
     if re.fullmatch(r"(ok |beleza |valeu |obrigado |vlw )?(pode )?(se )?(minimiza|minimizar|esconde|esconder|"
                     r"some|some dai|sumir|descansa|dorme|vai dormir|pode ir|pode sair|ja terminei|terminamos|era so isso|so isso)"
                     r"( ai| agora| ja| por enquanto)?( obrigado| valeu)?", t):
+        return True
+    # só um agradecimento ("valeu", "obrigado", "ok valeu", "valeu mesmo"...) = terminou, pode fechar
+    if re.fullmatch(r"((ok|okay|beleza|blz|ta bom|ta|show|perfeito|otimo|massa|top|certo|entendi|boa|isso) )*"
+                    r"(valeu|vlw|obrigad[oa]|brigad[oa]|obg|falou|tmj|agradecid[oa])"
+                    r"( (mesmo|demais|ai|cara|mano|irmao|parceiro|meu|amigo|viu|tchau|ate mais))*", t):
         return True
     return bool(re.search(r"(minimiza|minimizar|esconde|esconder|fecha|fechar|some com)( o| a)? (seu |sua )?"
                           r"(orb|orbe|bolinha|pop ?up)", t))
