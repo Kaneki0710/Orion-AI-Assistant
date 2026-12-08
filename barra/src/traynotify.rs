@@ -169,3 +169,29 @@ pub fn parar() {
         TRAY = std::ptr::null_mut();
     }
 }
+
+#[cfg(test)]
+mod testes {
+    fn mostra(i: super::Item) {
+        let vivo = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(i.hwnd) } != 0;
+        println!("ITEM exe={} dica={:?} hwnd={} vivo={} id={} guid={} icone={}", i.exe, i.dica, i.hwnd, vivo, i.id, i.guid.is_some(), i.icone);
+    }
+    #[test]
+    #[ignore]
+    fn lista_icones() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        unsafe {
+            windows_sys::Win32::System::Com::CoInitializeEx(std::ptr::null(), 2);
+            assert!(super::iniciar(mostra));
+            let fim = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            let mut m: MSG = std::mem::zeroed();
+            while std::time::Instant::now() < fim {
+                while PeekMessageW(&mut m, 0, 0, 0, PM_REMOVE) != 0 {
+                    DispatchMessageW(&m);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            super::parar();
+        }
+    }
+}

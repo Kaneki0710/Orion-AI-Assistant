@@ -39,9 +39,9 @@ PRESETS = {
         "tamanho_icone": 20, "cor_fundo": "#101010", "cor_botao_hover": "#2b2b2b", "cor_botao_ativo": "#383838",
         "mostrar_data": True, "menu_posicao": "barra",
     },
-    # dock embaixo (com ampliação) + barra em cima; o mesmo que o preset "mac" da barra (main.rs)
-    "mac": {
-        "estilo": "mac", "alinhamento": "centro", "altura": 58, "mostrar_rotulos": False, "cantos": 8,
+    # dock embaixo (com ampliação) + barra em cima; o mesmo que o preset "dock" da barra (main.rs)
+    "dock": {
+        "estilo": "dock", "alinhamento": "centro", "altura": 58, "mostrar_rotulos": False, "cantos": 8,
         "tamanho_icone": 40, "cor_fundo": "#1e1f26", "cor_botao_hover": "#2e2f38", "cor_botao_ativo": "#2e2f38",
         "mostrar_data": True, "menu_posicao": "centro", "cantos_barra": 18, "margem": 6, "opacidade": 210,
         "indicador": "ponto", "linha_topo": True, "mac_ampliar": True,
@@ -60,14 +60,20 @@ PADRAO = {
     "clique_meio_fecha": True, "relogio_12h": False, "mostrar_dia_semana": False, "ocultar_tela_cheia": True,
     "rodinha_troca_janela": False, "menu_cantos": 10, "menu_opacidade": 251, "menu_pesquisa_web": True,
     "mac_ampliar": True, "mac_ampliacao": 1.6, "dock_ocultar": False, "topo_altura": 28, "topo_mostrar_app": True,
+    "fonte": "JetBrains Mono",
+    "monitor_painel": True,      # clique no monitor: painel com gráficos (False = menu simples)   # fonte dos textos da barra (sem ela, a barra usa Segoe UI)
+    "topo_monitor": [],   # uso do sistema na barra de cima do estilo Dock (o plugin Monitor do sistema liga)
 }
 
 
 def ler():
     try:
-        return {**PADRAO, **json.loads(ARQ.read_text(encoding="utf-8"))}
+        d = {**PADRAO, **json.loads(ARQ.read_text(encoding="utf-8"))}
     except Exception:
-        return dict(PADRAO)
+        d = dict(PADRAO)
+    if d.get("estilo") == "mac":
+        d["estilo"] = "dock"          # nome antigo do estilo Dock
+    return d
 
 
 def salvar(**valores):
@@ -79,6 +85,7 @@ def salvar(**valores):
 
 
 def aplicar_preset(nome):
+    nome = "dock" if nome == "mac" else nome
     return salvar(**PRESETS.get(nome, PRESETS["win10"]))
 
 
@@ -245,7 +252,7 @@ def ao_iniciar_orion():
             pass
 
 
-NOMES_ESTILO = {"win10": "Windows 10", "win11": "Windows 11", "classico": "clássico", "mac": "Mac"}
+NOMES_ESTILO = {"win10": "Windows 10", "win11": "Windows 11", "classico": "clássico", "dock": "Dock"}
 
 # opções que o Orion pode mudar por voz (as listas, como apps fixados, ficam de fora)
 OPCOES_VOZ = {k: v for k, v in PADRAO.items() if isinstance(v, (bool, int, float, str))
@@ -292,7 +299,7 @@ def barra_de_tarefas(acao="ligar", estilo=""):
     msgs = []
     if estilo:
         e = estilo.lower().replace(" ", "")
-        nome = ("mac" if "mac" in e or "dock" in e else "win11" if "11" in e
+        nome = ("dock" if "mac" in e or "dock" in e else "win11" if "11" in e
                 else "classico" if "class" in e or "rotul" in e else "win10")
         aplicar_preset(nome)
         msgs.append(f"Estilo {NOMES_ESTILO[nome]} aplicado.")

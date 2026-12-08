@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.7.0-beta (08/12/2026)
+**Novidades**
+- 🖥️ **Estilo Dock** (o antigo "Mac") com visual novo: sombra suave, efeito vidro, nome do app ao passar o mouse e indicador do app em foco
+- 👤 **Menu do perfil** na barra de cima: sua foto do Windows, Configurações do Orion e do Windows, bloquear, sair, suspender, reiniciar e desligar
+- 📊 **Monitor do sistema** (plugin): CPU, memória, GPU e disco em qualquer estilo de barra; ao clicar, painel ao vivo com gráficos, rede e temperaturas (com o MSI Afterburner aberto) ou um menu simples
+- ⚡ **Configurações rápidas mais completas**: captura de tela, projetar, área de transferência, sua foto e nome e botão de energia
+- 🔤 **Fonte da barra**: escolha nas Configurações (padrão JetBrains Mono; sem ela, Segoe UI)
+- 🧩 Loja de plugins com botão **Atualizar**
+
+**Correções**
+- Submenus do menu de contexto fecham sozinhos quando o mouse sai deles (o menu principal continua aberto)
+- Apps de segundo plano (como o Raycast) não aparecem mais na barra
+- Ícones da setinha pararam de piscar, e o WhatsApp e o Raycast voltaram para lá
+- O instalador fecha a barra do Orion direitinho antes de atualizar
 ## v0.6.0-beta (08/12/2026)
 **Novidades**
 - 🍎 **Estilo Mac na barra**: dock embaixo com ampliação dos ícones e barra em cima com o app em foco, relógio e bandeja; opção de ocultar o dock automaticamente (ele fica à vista na área de trabalho limpa)

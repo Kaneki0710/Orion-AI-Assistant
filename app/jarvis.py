@@ -2226,11 +2226,11 @@ FUNCOES["ajustar_barra"] = BARRA.ajustar_barra
 FERRAMENTAS.append({"type": "function", "function": {
     "name": "barra_de_tarefas",
     "description": "Liga/desliga a barra de tarefas do Orion (troca a do Windows) e muda o estilo dela: win10, win11, "
-                   "classico (com o nome das janelas) ou mac (dock embaixo com ampliação e barra em cima). "
-                   "\"Ativa o estilo Mac\" = acao ligar, estilo mac.",
+                   "classico (com o nome das janelas) ou dock (dock embaixo com ampliação e barra em cima). "
+                   "\"Ativa o estilo Dock\" = acao ligar, estilo dock.",
     "parameters": {"type": "object", "properties": {
         "acao": {"type": "string", "enum": ["ligar", "desligar"]},
-        "estilo": {"type": "string", "enum": ["", "win10", "win11", "classico", "mac"]}}, "required": ["acao"]}}})
+        "estilo": {"type": "string", "enum": ["", "win10", "win11", "classico", "dock"]}}, "required": ["acao"]}}})
 FERRAMENTAS.append(_f(
     "ajustar_barra", "Muda UMA opção da barra de tarefas/dock do Orion. Sem opcao, lista as opções e valores atuais "
     "(use isso se não souber o nome). Exemplos: opacidade (0-255 ou '80%'), altura, tamanho_icone, flutuante, "
@@ -2308,7 +2308,34 @@ FERRAMENTAS.append(_f(
     {"nome": {"type": "string"}}, []))
 GRUPOS["barra"][1].append("tema_da_barra")
 SIMPLES.add("tema_da_barra")
+
+
+def abrir_programa_de_plugin(nome="", arquivo=""):
+    """Abre o programa de um plugin ligado (ex.: Orion Viewer), opcionalmente com um arquivo."""
+    progs = PLUGINS.apps()
+    if not progs:
+        return "Nenhum plugin com programa está instalado e ligado (veja Configurações > Plugins > Loja)."
+    alvo = _normalizar(nome or "")
+    p = next((p for p, _ in progs if alvo and (alvo in _normalizar(p["nome"]) or _normalizar(p["nome"]) in alvo)),
+             progs[0][0] if len(progs) == 1 else None)
+    if p is None:
+        return "Qual programa? Instalados: " + ", ".join(p["nome"] for p, _ in progs) + "."
+    return PLUGINS.abrir_app(p["id"], arquivo or None) or f"Abrindo o {p['nome']}."
+
+
+FUNCOES["abrir_programa_de_plugin"] = abrir_programa_de_plugin
+FERRAMENTAS.append(_f(
+    "abrir_programa_de_plugin", "Abre um PROGRAMA que veio de um plugin do Orion (ex.: Orion Viewer, o visualizador "
+    "de imagens), opcionalmente já com um arquivo (caminho completo).",
+    {"nome": {"type": "string"}, "arquivo": {"type": "string"}}, []))
+GRUPOS["apps_plugins"] = (r"viewer|visualiz|imagem|imagens|foto|programa d[oe] plugin",
+                          ["abrir_programa_de_plugin"])
+SIMPLES.add("abrir_programa_de_plugin")
 PLUGINS.carregar_python(FUNCOES, FERRAMENTAS, GRUPOS, SIMPLES)
+try:
+    PLUGINS.sincronizar_barra()   # opções da barra dos plugins ligados (ex.: Monitor do sistema)
+except Exception:
+    pass
 FUNCOES["configuracao_do_orion"] = configuracao_do_orion
 FERRAMENTAS.append(_f(
     "configuracao_do_orion", "Muda UMA configuração do próprio Orion (assistente): SEU_NOME, NOME_ASSISTENTE, VOZ, "

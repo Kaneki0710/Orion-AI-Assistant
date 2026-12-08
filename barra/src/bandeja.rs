@@ -235,6 +235,16 @@ fn pedir_icones_agora() {
             1
         }
         EnumWindows(Some(junta), &mut todas as *mut _ as LPARAM);
+        // apps como Raycast e WhatsApp guardam o ícone numa janela "só de mensagens",
+        // que o EnumWindows não lista: sem isso, o ícone deles não volta para a setinha
+        let mut m: HWND = 0;
+        loop {
+            m = FindWindowExW(HWND_MESSAGE, m, std::ptr::null(), std::ptr::null());
+            if m == 0 || todas.len() > 4000 {
+                break;
+            }
+            todas.push(m);
+        }
         let nossa = BANDEJA.with(|b| *b.borrow());
         let mut vistos: Vec<String> = vec![];
         for h in todas {
@@ -290,7 +300,7 @@ pub fn manter_na_frente() {
 /// "Shell_TrayWnd": pela nossa, o Explorer responde "ok" mas não muda a área útil (janelas maximizadas
 /// ficavam no tamanho antigo quando a barra mudava de altura/modo).
 pub fn com_explorer_na_frente(f: impl FnOnce()) {
-    // a nossa bandeja falsa e a da barra de cima do estilo Mac (outro processo) saem da frente por um instante
+    // a nossa bandeja falsa e a da barra de cima do estilo Dock (outro processo) saem da frente por um instante
     let nossa = BANDEJA.with(|b| *b.borrow());
     let falsas = bandejas_falsas();
     unsafe {
@@ -455,7 +465,8 @@ fn do_windows(it: crate::traynotify::Item) {
                 if !it.dica.is_empty() {
                     x.dica = it.dica.clone();
                 }
-                if it.icone != 0 && x.callback == 0 {
+                // (ou o app se registrou aqui sem imagem, como o WhatsApp: usa a do Windows, senão some)
+                if it.icone != 0 && (x.callback == 0 || x.hicon == 0) {
                     // ícone só nosso (do Windows): acompanha as mudanças
                     if x.hicon != 0 {
                         tela::esquecer_icone(x.hicon);
@@ -480,7 +491,18 @@ fn do_windows(it: crate::traynotify::Item) {
             }
         }
     });
-    if novo_sem_clique && it.hwnd != 0 {
+    // só uma vez por minuto para cada app: alguns (Raycast, WhatsApp) tiram e põem o ícone de novo ao
+    // receber o pedido, o Windows avisa como "novo" e o pedido se repetia sem parar (os ícones piscavam)
+    static PEDIDOS: std::sync::Mutex<Vec<(isize, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+    let pode = novo_sem_clique && it.hwnd != 0 && PEDIDOS.lock().map(|mut p| {
+        p.retain(|(_, t)| t.elapsed().as_secs() < 60);
+        let ja = p.iter().any(|(h, _)| *h == it.hwnd);
+        if !ja {
+            p.push((it.hwnd, std::time::Instant::now()));
+        }
+        !ja
+    }).unwrap_or(false);
+    if pode {
         // pede só para esse app se registrar aqui (vai direto para a janela dele, até as "invisíveis")
         unsafe {
             let msg = RegisterWindowMessageW(w("TaskbarCreated").as_ptr());
@@ -578,10 +600,19 @@ fn tratar(d: &DadosBandeja) -> bool {
                         x.hicon = novo;
                     }
                 }
+                if x.hicon == 0 {
+                    // chegou sem imagem (ou ela não deu para copiar): o ícone do programa, para não sumir da setinha
+                    let exe = crate::exe_da_janela(x.hwnd);
+                    if !exe.is_empty() {
+                        x.hicon = crate::shell::icone(&exe, 32);
+                    }
+                }
                 if d.flags & NIF_TIP != 0 {
                     x.dica = texto16(&d.dica);
                 }
-                if d.flags & NIF_STATE != 0 && d.mascara_estado & NIS_HIDDEN != 0 {
+                // "escondido" só vale numa mudança (NIM_MODIFY): o WhatsApp se registra já escondido e
+                // nunca mostra depois, mas na barra do Windows ele aparece
+                if d.mensagem == 1 && d.flags & NIF_STATE != 0 && d.mascara_estado & NIS_HIDDEN != 0 {
                     x.oculto = d.estado & NIS_HIDDEN != 0;
                 }
                 true

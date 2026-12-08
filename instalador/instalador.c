@@ -186,7 +186,16 @@ static int extrair(const wchar_t *destino, wchar_t *erro) {
 }
 
 // ---------------- Orion rodando ----------------
+// A barra de tarefas do Orion fecha "por bem": assim ela devolve a barra do Windows antes de ser trocada.
+static void fechar_barra(void) {
+    HWND b = FindWindowW(L"OrionBarra", NULL);
+    if (!b) return;
+    PostMessageW(b, WM_APP + 2, 0, 0);
+    for (int i = 0; i < 30 && IsWindow(b); i++) Sleep(100);
+}
+
 static void fechar_orion(const wchar_t *pasta) {
+    fechar_barra();
     wchar_t arq[MAX_PATH * 2];
     char txt[32] = "";
     swprintf(arq, MAX_PATH * 2, L"%ls\\dados\\orion.pid", pasta);

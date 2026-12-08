@@ -26,6 +26,11 @@ enum Item {
     Mudo,
     Volume,
     Engrenagem,
+    Energia,
+    Perfil,
+    Captura,
+    Projetar,
+    Transferencia,
     Voltar,
     WifiChave,
     Rede(usize),
@@ -84,6 +89,7 @@ struct Painel {
     tela: Option<Tela>,
     ultimo_quadro: Instant,
     animando: bool,
+    nome: String, // seu nome no Windows (rodapé)
 }
 
 thread_local! {
@@ -173,7 +179,7 @@ pub fn alternar(barra: &RECT, direita: i32, esc: f32, cores: Cores, icones_face:
         };
         RegisterClassW(&wc);
         let larg = (360.0 * esc) as i32 + 2 * SOMBRA;
-        let alt = (334.0 * esc) as i32 + 2 * SOMBRA;
+        let alt = (412.0 * esc) as i32 + 2 * SOMBRA;
         let margem = (10.0 * esc) as i32;
         let x = (direita - larg + SOMBRA).max(barra.left - SOMBRA + margem);
         let em_cima = barra.top <= 0 && barra.bottom < 200;
@@ -223,6 +229,7 @@ pub fn alternar(barra: &RECT, direita: i32, esc: f32, cores: Cores, icones_face:
             tela: None,
             ultimo_quadro: Instant::now(),
             animando: false,
+            nome: crate::perfil::nome(),
         };
         PAINEL.with(|c| *c.borrow_mut() = Some(p));
         com(|p| p.desenhar());
@@ -375,13 +382,17 @@ impl Painel {
         let nome_wifi = if self.est.wifi == Some(false) { "Wi-Fi".to_string() } else if self.rede.wifi { self.rede.nome.clone() }
                         else if self.rede.internet { "Cabo de rede".into() } else { "Sem internet".into() };
         let mic_ligado = self.est.mic.map(|m| !m);
-        let tiles: [(Item, &str, String, Option<bool>); 6] = [
+        let tiles: [(Item, &str, String, Option<bool>); 9] = [
             (Item::Wifi, icone_wifi(&self.rede, self.est.wifi), nome_wifi, self.est.wifi.or(Some(self.rede.wifi))),
             (Item::Bluetooth, "\u{E702}", "Bluetooth".into(), self.est.bt),
             (Item::Microfone, if mic_ligado == Some(false) { "\u{EC54}" } else { "\u{E720}" }, "Microfone".into(), mic_ligado),
             (Item::Luz, "\u{E708}", "Luz noturna".into(), Some(self.est.luz)),
             (Item::Economia, "\u{EBB5}", "Economia".into(), Some(self.est.eco)),
             (Item::Orion, "\u{E99A}", "Orion".into(), Some(true)),
+            // atalhos (não ligam nada: fazem na hora)
+            (Item::Captura, "\u{E722}", "Captura".into(), Some(false)),
+            (Item::Projetar, "\u{E7F4}", "Projetar".into(), Some(false)),
+            (Item::Transferencia, "\u{E77F}", "Área de transf.".into(), Some(false)),
         ];
         let rotulo_h = self.px(22.0);
         for (i, (item, ic, rotulo, ligado)) in tiles.iter().enumerate() {
@@ -422,7 +433,7 @@ impl Painel {
             t.texto(rotulo, self.fonte_peq, rr, 1, misturar(self.cores.texto, fundo, 0.1), 1.0);
         }
         // volume
-        let vy = b.top + m + 2 * (th + rotulo_h + gap) + self.px(10.0);
+        let vy = b.top + m + 3 * (th + rotulo_h + gap) + self.px(10.0);
         let ic_r = RECT { left: b.left + m - self.px(4.0), top: vy, right: b.left + m + self.px(30.0), bottom: vy + self.px(34.0) };
         let hm = self.h(Item::Mudo);
         if hm > 0.01 {
@@ -455,17 +466,35 @@ impl Painel {
         t.caixa(b.left as f32, ry as f32, b.right as f32, ry as f32 + raio, 0.0, fundo, 0.985);
         t.caixa(b.left as f32, ry as f32, b.right as f32, ry as f32 + raio, 0.0, 0x000000, 0.18);
         t.caixa(b.left as f32 + 1.0, ry as f32, b.right as f32 - 1.0, ry as f32 + 1.0, 0.0, misturar(fundo, 0xffffff, 0.1), 1.0);
-        let fr = RECT { left: b.left + m, top: ry, right: b.right - m - self.px(40.0), bottom: b.bottom };
-        if !self.aviso.is_empty() {
-            t.texto(&self.aviso, self.fonte_peq, fr, 0, misturar(self.cores.texto, fundo, 0.15), 1.0);
-        } else if let Some((pct, carregando)) = self.bat {
-            let ic = if carregando { "\u{EBB5}" } else { ["\u{EBA0}", "\u{EBA1}", "\u{EBA2}", "\u{EBA3}", "\u{EBA4}", "\u{EBA5}", "\u{EBA6}", "\u{EBA7}", "\u{EBA8}", "\u{EBA9}", "\u{EBAA}"][(pct as usize / 10).min(10)] };
-            t.texto(ic, self.icones, RECT { right: fr.left + self.px(24.0), ..fr }, 0, self.cores.texto, 1.0);
-            t.texto(&format!("{pct}%{}", if carregando { " · carregando" } else { "" }), self.fonte, RECT { left: fr.left + self.px(28.0), ..fr }, 0, self.cores.texto, 1.0);
-        } else if self.rede.wifi {
-            t.texto(&format!("Wi-Fi {}%", self.rede.sinal), self.fonte, fr, 0, misturar(self.cores.texto, fundo, 0.35), 1.0);
+        // esquerda: sua foto e seu nome (abre a conta no Windows); um aviso toma o lugar por uns segundos
+        let foto = self.px(26.0);
+        let pr = RECT { left: b.left + m - self.px(6.0), top: ry + self.px(7.0), right: b.right - m - self.px(150.0), bottom: b.bottom - self.px(7.0) };
+        let hp = self.h(Item::Perfil);
+        if hp > 0.01 {
+            t.caixa(pr.left as f32, pr.top as f32, pr.right as f32, pr.bottom as f32, self.px(5.0) as f32, tile, hp);
         }
-        let eng = RECT { left: b.right - m - self.px(32.0), top: ry + self.px(7.0), right: b.right - m, bottom: b.bottom - self.px(7.0) };
+        let fcy = (ry + b.bottom) as f32 / 2.0;
+        crate::perfil::desenhar(t, (b.left + m) as f32 + foto as f32 / 2.0, fcy, foto, fundo, self.cores.texto, self.cores.destaque, self.fonte_peq);
+        let nr = RECT { left: b.left + m + foto + self.px(10.0), top: ry, right: pr.right, bottom: b.bottom };
+        if !self.aviso.is_empty() {
+            t.texto(&self.aviso, self.fonte_peq, RECT { right: b.right - m - self.px(84.0), ..nr }, 0, misturar(self.cores.texto, fundo, 0.15), 1.0);
+        } else {
+            t.texto(&self.nome, self.fonte, nr, 0, self.cores.texto, 1.0);
+            self.areas.push((Item::Perfil, pr));
+            // bateria (ou sinal do Wi-Fi) ao lado dos botões
+            let info = if let Some((pct, carregando)) = self.bat { format!("{}{pct}%", if carregando { "⚡" } else { "" }) }
+                       else if self.rede.wifi { format!("Wi-Fi {}%", self.rede.sinal) } else { String::new() };
+            t.texto(&info, self.fonte_peq, RECT { left: pr.right, top: ry, right: b.right - m - self.px(80.0), bottom: b.bottom }, 2,
+                    misturar(self.cores.texto, fundo, 0.35), 1.0);
+        }
+        let en = RECT { left: b.right - m - self.px(32.0), top: ry + self.px(7.0), right: b.right - m, bottom: b.bottom - self.px(7.0) };
+        let hn = self.h(Item::Energia);
+        if hn > 0.01 {
+            t.caixa(en.left as f32, en.top as f32, en.right as f32, en.bottom as f32, self.px(5.0) as f32, tile, hn);
+        }
+        t.texto("\u{E7E8}", self.icones, en, 1, self.cores.texto, 1.0);
+        self.areas.push((Item::Energia, en));
+        let eng = RECT { left: en.left - self.px(38.0), top: en.top, right: en.left - self.px(6.0), bottom: en.bottom };
         let he = self.h(Item::Engrenagem);
         if he > 0.01 {
             t.caixa(eng.left as f32, eng.top as f32, eng.right as f32, eng.bottom as f32, self.px(5.0) as f32, tile, he);
@@ -865,6 +894,26 @@ unsafe fn proc_painel_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 Some(Item::Engrenagem) => {
                     DestroyWindow(hwnd);
                     abrir("ms-settings:");
+                }
+                Some(Item::Perfil) => {
+                    DestroyWindow(hwnd);
+                    abrir("ms-settings:yourinfo");
+                }
+                Some(Item::Energia) => {
+                    DestroyWindow(hwnd);
+                    crate::menu_energia();
+                }
+                Some(Item::Captura) => {
+                    DestroyWindow(hwnd);
+                    abrir("ms-screenclip:");
+                }
+                Some(Item::Projetar) => {
+                    DestroyWindow(hwnd);
+                    crate::apertar(&[VK_LWIN, b'P' as u16]);
+                }
+                Some(Item::Transferencia) => {
+                    DestroyWindow(hwnd);
+                    crate::apertar(&[VK_LWIN, b'V' as u16]);
                 }
                 Some(Item::Orion) => {
                     DestroyWindow(hwnd);

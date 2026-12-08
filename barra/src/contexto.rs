@@ -21,17 +21,23 @@ pub struct Item {
     pub ativo: bool,
     pub sub: Vec<Item>,
     pub perigo: bool,          // vermelho (fechar, apagar...)
+    pub detalhe: String,       // cabeçalho: linha de baixo, menor
+    pub foto: Option<(std::rc::Rc<Vec<u32>>, i32)>, // cabeçalho: foto redonda (pixels, lado)
 }
 
 impl Item {
     pub fn novo(id: usize, texto: &str, glifo: &'static str) -> Item {
-        Item { id, texto: texto.into(), glifo, marcado: None, ativo: true, sub: vec![], perigo: false }
+        Item { id, texto: texto.into(), glifo, marcado: None, ativo: true, sub: vec![], perigo: false, detalhe: String::new(), foto: None }
     }
     pub fn marca(id: usize, texto: &str, ligado: bool) -> Item {
         Item { marcado: Some(ligado), ..Item::novo(id, texto, "") }
     }
     pub fn sub(texto: &str, glifo: &'static str, itens: Vec<Item>) -> Item {
         Item { sub: itens, ..Item::novo(0, texto, glifo) }
+    }
+    /// Cartão no topo do menu (foto, nome e uma linha menor). Não é clicável.
+    pub fn cabecalho(texto: &str, detalhe: &str, foto: Option<(std::rc::Rc<Vec<u32>>, i32)>) -> Item {
+        Item { detalhe: detalhe.into(), foto, ..Item::novo(usize::MAX - 1, texto, "") }
     }
     pub fn separador() -> Item {
         Item::novo(usize::MAX, "", "")
@@ -47,6 +53,9 @@ impl Item {
     }
     fn e_sep(&self) -> bool {
         self.id == usize::MAX
+    }
+    fn e_cab(&self) -> bool {
+        self.id == usize::MAX - 1
     }
 }
 
@@ -79,6 +88,8 @@ thread_local! {
     static ESCOLHA: RefCell<Option<usize>> = const { RefCell::new(None) };
     static FIM: RefCell<bool> = const { RefCell::new(false) };
     static FONTES: RefCell<(HFONT, HFONT, HFONT)> = const { RefCell::new((0, 0, 0)) };
+    // menu "ao vivo": a cada 1 s pede os textos novos (id, texto) e redesenha (ex.: uso da CPU)
+    static VIVO: RefCell<Option<Box<dyn Fn() -> Vec<(usize, String)>>>> = const { RefCell::new(None) };
 }
 
 const SOMBRA: i32 = 14; // espaço em volta para a sombra suave
@@ -93,17 +104,44 @@ fn medidas(itens: &[Item]) -> (i32, i32, Vec<RECT>) {
     let mut larg = px(200.0);
     for it in itens {
         let (tw, _) = tela::medir(&it.texto, fonte);
-        larg = larg.max(tw + px(96.0));
+        let (dw, _) = tela::medir(&it.detalhe, fonte);
+        larg = larg.max(tw.max(dw) + px(96.0));
     }
     let larg = larg.min(px(420.0));
     let mut y = px(4.0) + SOMBRA;
     let mut areas = vec![];
     for it in itens {
-        let h = if it.e_sep() { px(9.0) } else { px(34.0) };
+        let h = if it.e_sep() { px(9.0) } else if it.e_cab() { px(62.0) } else { px(34.0) };
         areas.push(RECT { left: SOMBRA + px(4.0), top: y, right: SOMBRA + larg - px(4.0), bottom: y + h });
         y += h;
     }
     (larg + 2 * SOMBRA, y + px(4.0) + SOMBRA, areas)
+}
+
+/// Igual ao `mostrar`, mas os textos dos itens se atualizam a cada 1 s com o que `textos` devolver.
+pub fn mostrar_vivo(dono: HWND, itens: Vec<Item>, x: i32, y: i32, estilo: Estilo, textos: impl Fn() -> Vec<(usize, String)> + 'static) -> usize {
+    VIVO.with(|v| *v.borrow_mut() = Some(Box::new(textos)));
+    let r = mostrar(dono, itens, x, y, estilo);
+    VIVO.with(|v| *v.borrow_mut() = None);
+    r
+}
+
+fn atualizar_vivo() {
+    let Some(novos) = VIVO.with(|v| v.borrow().as_ref().map(|f| f())) else { return };
+    let hs: Vec<HWND> = PILHA.with(|p| {
+        let mut p = p.borrow_mut();
+        for m in p.iter_mut() {
+            for it in m.itens.iter_mut() {
+                if let Some((_, t)) = novos.iter().find(|(id, _)| *id == it.id) {
+                    it.texto = t.clone();
+                }
+            }
+        }
+        p.iter().map(|m| m.hwnd).collect()
+    });
+    for h in hs {
+        desenhar(h);
+    }
 }
 
 /// Mostra o menu no ponto (x, y da tela) e espera a escolha. Devolve 0 se fechou sem escolher.
@@ -225,6 +263,9 @@ fn abrir_nivel(itens: Vec<Item>, x: i32, y: i32, nivel: usize, lado: Option<RECT
         if nivel == 0 {
             SetForegroundWindow(hwnd);
             SetTimer(hwnd, 2, 20, None); // clique fora do menu fecha (mesmo se o Windows não deixar pegar o foco)
+            if VIVO.with(|v| v.borrow().is_some()) {
+                SetTimer(hwnd, 3, 1000, None);
+            }
         }
         tela::quadros_ligar(hwnd);
     }
@@ -307,6 +348,29 @@ fn desenhar(hwnd: HWND) {
                 t.caixa(r.left as f32 + px(8.0) as f32, yy, r.right as f32 - px(8.0) as f32, yy + 1.0, 0.0, crate::misturar(fundo, 0xffffff, 0.12), 1.0);
                 continue;
             }
+            if it.e_cab() {
+                // cartão do perfil: fundo levemente mais claro, foto, nome e detalhe
+                t.caixa(r.left as f32, r.top as f32 + 2.0, r.right as f32, r.bottom as f32 - 2.0, px(6.0) as f32,
+                        crate::misturar(fundo, 0xffffff, 0.05), 1.0);
+                let lado = px(40.0);
+                let (fx, fy) = (r.left + px(10.0), (r.top + r.bottom - lado) / 2);
+                match &it.foto {
+                    Some((img, n)) => t.imagem(img, *n, *n, fx + (lado - *n) / 2, fy + (lado - *n) / 2, 1.0),
+                    None => {
+                        let rr = lado as f32 / 2.0;
+                        let (cx, cy) = (fx as f32 + rr, fy as f32 + rr);
+                        t.caixa(cx - rr, cy - rr, cx + rr, cy + rr, rr, crate::misturar(fundo, est.destaque, 0.55), 1.0);
+                        let ini: String = it.texto.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+                        t.texto(&ini, fonte, RECT { left: fx, top: fy, right: fx + lado, bottom: fy + lado }, 1, est.texto, 1.0);
+                    }
+                }
+                let tx = fx + lado + px(12.0);
+                let meio = (r.top + r.bottom) / 2;
+                t.texto(&it.texto, fonte, RECT { left: tx, top: meio - px(19.0), right: r.right - px(8.0), bottom: meio + px(1.0) }, 0, est.texto, 1.0);
+                t.texto(&it.detalhe, fonte, RECT { left: tx, top: meio + px(1.0), right: r.right - px(8.0), bottom: meio + px(18.0) }, 0,
+                        crate::misturar(est.texto, fundo, 0.4), 1.0);
+                continue;
+            }
             let h = m.hover_anim[j];
             if h > 0.01 && it.ativo {
                 t.caixa(r.left as f32, r.top as f32 + 1.0, r.right as f32, r.bottom as f32 - 1.0, px(4.0) as f32,
@@ -341,7 +405,7 @@ fn item_em(hwnd: HWND, x: i32, y: i32) -> Option<usize> {
     PILHA.with(|p| {
         let p = p.borrow();
         p[i].areas.iter().position(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
-            .filter(|&j| !p[i].itens[j].e_sep())
+            .filter(|&j| !p[i].itens[j].e_sep() && !p[i].itens[j].e_cab())
     })
 }
 
@@ -382,14 +446,20 @@ unsafe fn proc_menu_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     }
     let xy = || ((lp & 0xffff) as i16 as i32, ((lp >> 16) & 0xffff) as i16 as i32);
     match msg {
+        WM_TIMER if wp == 3 => {
+            atualizar_vivo();
+            0
+        }
         WM_TIMER if wp == 2 => {
             let apertado = (GetAsyncKeyState(VK_LBUTTON as i32) as u16 & 0x8000 != 0)
                 || (GetAsyncKeyState(VK_RBUTTON as i32) as u16 & 0x8000 != 0)
                 || (GetAsyncKeyState(VK_MBUTTON as i32) as u16 & 0x8000 != 0);
+            let mut p = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut p);
             if apertado {
-                let mut p = POINT { x: 0, y: 0 };
-                GetCursorPos(&mut p);
                 clique_fora(p.x, p.y);
+            } else {
+                fechar_sub_fora(p.x, p.y);
             }
             0
         }
@@ -503,6 +573,46 @@ unsafe fn proc_menu_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
+}
+
+/// Submenu só fica aberto com o mouse em cima dele ou do item que o abriu.
+/// Saiu dos dois (com uma folguinha para a diagonal), fecha só o submenu; o menu principal fica.
+fn fechar_sub_fora(x: i32, y: i32) {
+    thread_local! { static FORA_DESDE: RefCell<Option<Instant>> = const { RefCell::new(None) }; }
+    let dentro = |pos: (i32, i32), r: RECT| x >= pos.0 + r.left && x < pos.0 + r.right && y >= pos.1 + r.top && y < pos.1 + r.bottom;
+    // nível mais fundo cujo submenu tem o mouse em cima (dele ou do item pai)
+    let fechar = PILHA.with(|p| {
+        let p = p.borrow();
+        if p.len() < 2 {
+            return None;
+        }
+        let mut manter = 0;
+        for k in 1..p.len() {
+            let m = &p[k];
+            let corpo = RECT { left: SOMBRA, top: SOMBRA, right: m.tam.0 - SOMBRA, bottom: m.tam.1 - SOMBRA };
+            let pai = &p[k - 1];
+            let no_item = pai.filho.map(|j| dentro(pai.pos, pai.areas[j])).unwrap_or(false);
+            if dentro(m.pos, corpo) || no_item {
+                manter = k;
+            }
+        }
+        // mouse no corpo de um menu mais raso (fora do item): fecha o que está acima dele
+        (manter + 1 < p.len()).then_some(manter)
+    });
+    FORA_DESDE.with(|f| {
+        let mut f = f.borrow_mut();
+        match fechar {
+            None => *f = None,
+            Some(nivel) => {
+                let t = *f.get_or_insert_with(Instant::now);
+                if t.elapsed().as_millis() >= 250 {
+                    *f = None;
+                    fechar_acima(nivel);
+                    PILHA.with(|p| if let Some(m) = p.borrow().get(nivel) { tela::quadros_ligar(m.hwnd) });
+                }
+            }
+        }
+    });
 }
 
 /// Clique fora do menu fecha (o menu não pega o mouse do resto da tela).

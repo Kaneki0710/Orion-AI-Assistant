@@ -373,6 +373,8 @@ impl Tela {
         let mut x = rc.left;
         if alinhar == 1 {
             x = rc.left + (largura - tw) / 2;
+        } else if alinhar == 2 {
+            x = rc.right - tw; // à direita
         }
         let y = rc.top + (rc.bottom - rc.top - th) / 2;
         // corta o que passa da largura com um degradê (em vez de "...")
