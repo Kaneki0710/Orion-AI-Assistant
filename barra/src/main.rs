@@ -273,7 +273,10 @@ impl App {
                        altura: self.cfg.menu_altura, colunas: self.cfg.menu_colunas,
                        centro: self.cfg.menu_posicao == "centro" || (self.cfg.menu_posicao.is_empty() && self.cfg.alinhamento == "centro"),
                        fixados: self.cfg.menu_fixados.clone(), mostrar_todos: self.cfg.menu_mostrar_todos,
-                       cantos_menu: self.cfg.menu_cantos, opacidade: self.cfg.menu_opacidade, pesquisa_web: self.cfg.menu_pesquisa_web }
+                       cantos_menu: self.cfg.menu_cantos, opacidade: self.cfg.menu_opacidade, pesquisa_web: self.cfg.menu_pesquisa_web,
+                       formato: self.cfg.menu_formato.clone(), buscador: self.cfg.menu_buscador.clone(),
+                       pesquisa_config: self.cfg.menu_pesquisa_config, mostrar_recentes: self.cfg.menu_mostrar_recentes,
+                       recentes: self.cfg.menu_recentes.clone() }
     }
 
     fn salvar_ordem_fixados(&mut self) {
@@ -375,7 +378,7 @@ impl App {
         let novo = |chave: String, alvo, icone, rotulo: String, ativo, aberto| Botao { chave, alvo, rc: RECT { left: 0, top: 0, right: 0, bottom: h }, icone, rotulo, ativo, aberto };
         let mut fixos: Vec<Botao> = vec![];
         if self.cfg.botao_iniciar {
-            fixos.push(novo("iniciar".into(), Alvo::Iniciar, 0, String::new(), menu::aberto(), false));
+            fixos.push(novo("iniciar".into(), Alvo::Iniciar, 0, String::new(), menu::aberto() && !topo(), false));
         }
         if self.cfg.orion_na_barra {
             fixos.push(novo("orion".into(), Alvo::Orion, 0, "Orion".into(), self.orion_modo != 0, false));
@@ -721,7 +724,7 @@ unsafe fn wndproc_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
                             }
                         }
                         // o Iniciar / painel fecharam? apaga o destaque do botão
-                        let ini = a.botoes.iter().any(|b| (b.alvo == Alvo::Iniciar && b.ativo != menu::aberto()) || (b.alvo == Alvo::Bandeja && b.ativo != painel::aberto())
+                        let ini = a.botoes.iter().any(|b| (b.alvo == Alvo::Iniciar && b.ativo != (menu::aberto() && !topo())) || (b.alvo == Alvo::Bandeja && b.ativo != painel::aberto())
                                                          || (b.alvo == Alvo::Setinha && b.ativo != bandeja::aberto())
                                                          || (b.alvo == Alvo::Relogio && b.ativo != calendario::aberto()));
                         if a.ciclo % 5 == 0 {
@@ -819,7 +822,10 @@ unsafe fn wndproc_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
                 T_OCULTAR => {
                     KillTimer(hwnd, T_OCULTAR);
                     com_app(|a| {
-                        if a.mouse_x.is_none() && a.arrasto.is_none() && a.dock_mostrar {
+                        if menu::aberto() {
+                            // a pesquisa ainda está aberta: o dock fica à vista e confere de novo depois
+                            SetTimer(hwnd, T_OCULTAR, 800, None);
+                        } else if a.mouse_x.is_none() && a.arrasto.is_none() && a.dock_mostrar {
                             a.dock_mostrar = false;
                             a.pedir_animacao();
                         }

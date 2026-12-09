@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.9.0-alpha (09/12/2026)
+> Versão de testes (pré-release). O menu Iniciar novo e a reorganização das Configurações no estilo do Windows 11 (categorias e subpáginas) **ainda estão em andamento**.
+
+**Novidades**
+- 🎛️ **Configurações com visual novo**: cartões arredondados em duas colunas, cada seção com ícone e subtítulo, menu lateral com ícones e o item aberto destacado, cartão "Orion online" com onda de áudio e rodapé com **Restaurar padrões** e **Salvar**
+- 🎨 **A cor segue o tema**: trocar o tema na Aparência muda a cor das Configurações e de todas as janelas do Orion, na hora
+- 🙂 **Personalidade** e **Visual** com botões de ícone, e atalhos de **Recursos e integrações** na página Geral
+- 🪶 Ícone de pena nas Configurações e orb do Orion redesenhado, mais liso
+- 🚀 **Menu Iniciar em 5 formatos**: Windows 11, Windows 10, só a pesquisa (estilo Spotlight), GNOME (tela cheia) e KDE (categorias)
+- 🔎 Pesquisa do Iniciar na web com o buscador que você escolher (Google, Bing, DuckDuckGo, Brave, Ecosia ou YouTube), achando configurações do Windows e do Orion, e com apps recentes opcionais
+- 🧩 **Estilos prontos novos**: GNOME, KDE Plasma e Minimal
+- 📝 **Orion Viewer 0.5** (loja de plugins): edita e salva textos, código, planilhas e PDF
+
+**Correções**
+- O Orion fechava ao arrastar a janela das Configurações (e de outras janelas com a barra de título integrada)
+- O clique direito na barra de título não derruba mais o Orion
+
 ## v0.8.0-beta (09/12/2026)
 **Novidades**
 - 🎨 **Temas novos na loja**: Hyperglass (barra transparente com desfoque), GitHub Escuro, Spotify Verde, Drácula, Nord, Catppuccin Mocha, Tokyo Night e Solarized, cada um com uma fonte própria (licença livre) usada só pela barra

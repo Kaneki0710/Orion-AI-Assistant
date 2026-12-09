@@ -19,11 +19,13 @@ impl App {
             c.posicao = "cima".into(); c.flutuante = false; c.altura = c.topo_altura.clamp(24, 40);
             c.orion_na_barra = false; c.botao_iniciar = true; c.alinhamento = "esquerda".into();
             c.mostrar_rotulos = false; c.substituir_barra_windows = false; c.mostrar_area_de_trabalho = false;
+            c.menu_formato = "pesquisa".into(); // Iniciar estilo Raycast
+            c.menu_tecla_windows = false; // a tecla Windows fica com o dock (ele mostra o dock junto com a pesquisa)
             c.menu_posicao = "barra".into();
         } else if c.estilo == "dock" {
             c.posicao = "baixo".into(); c.flutuante = true; c.alinhamento = "centro".into(); c.mostrar_rotulos = false;
             c.mostrar_relogio = false; c.mostrar_bandeja = false; c.mostrar_setinha = false;
-            c.mostrar_area_de_trabalho = false; c.menu_tecla_windows = false;
+            c.mostrar_area_de_trabalho = false; c.menu_formato = "pesquisa".into(); // Iniciar estilo Raycast
             c.menu_posicao = "centro".into();
         }
     }

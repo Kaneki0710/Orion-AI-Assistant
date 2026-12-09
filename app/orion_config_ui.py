@@ -6,7 +6,6 @@ Tudo salva na hora (igual às Configurações do Windows).
 import ctypes
 import tkinter as tk
 import unicodedata
-import webbrowser
 from tkinter import font as tkfont
 
 import config
@@ -23,10 +22,9 @@ from orion_ui_widgets import (
     CONTROLE_BORDA,
     Deslizador,
     FUNDO,
-    ICONES,
+    CARTAO,
     LATERAL,
-    NAV_HOVER,
-    NAV_SEL,
+    Navegacao,
     PainelLinhas,
     Seletor,
     TEXTO,
@@ -100,41 +98,46 @@ def trazer_para_frente(top):
 #  JANELA
 # ============================================================
 class Configuracoes(PaginasConfig):
-    def __init__(self, app, E):
+    def __init__(self, app, E, pagina="geral", top=None):
+        """`top`: remonta dentro de uma janela que já existe (troca de tema), sem piscar nem mudar de lugar."""
         self.app, self.E = app, E
-        top = self.top = tk.Toplevel(app.root)
-        UI.preparar(top)
-        top.title("Orion — Configurações")
+        if top is None:
+            top = tk.Toplevel(app.root)
+            UI.preparar(top)
+            top.title("Orion — Configurações")
+            top.geometry("1200x800")
+            top.minsize(900, 600)
+        else:
+            for w in top.winfo_children():
+                if w is not getattr(top, "_barra_titulo", None):     # a barra de título fica (gancho do Windows)
+                    w.destroy()
+        self.top = top
         top.configure(bg=FUNDO)
-        top.geometry("960x700")
-        top.minsize(800, 560)
         top.protocol("WM_DELETE_WINDOW", self.fechar)
         self.acento = self._cor_acento()
         try:
-            top.iconphoto(False, self._icone_janela())
+            top.iconphoto(False, *self._icone_janela())
         except Exception:
             pass
-        self.barra_titulo = BarraTitulo(top, bg=LATERAL, titulo="Orion — Configurações")
+        if getattr(top, "_barra_titulo", None) is None:
+            top._barra_titulo = BarraTitulo(top, bg=LATERAL, titulo="Orion — Configurações")
+        else:
+            top._barra_titulo.cor(LATERAL)
+        self.barra_titulo = top._barra_titulo
 
         # --- barra lateral ---
-        lateral = tk.Frame(top, bg=LATERAL, width=244)
+        lateral = tk.Frame(top, bg=LATERAL, width=250)
         lateral.pack(side="left", fill="y")
         lateral.pack_propagate(False)
-        cab = tk.Frame(lateral, bg=LATERAL)
-        cab.pack(fill="x", padx=16, pady=(20, 18))
-        self.mini = tk.Canvas(cab, width=46, height=46, bg=LATERAL, highlightthickness=0)
-        self.mini.pack(side="left")
-        self._desenhar_mini(self.mini, 23, 23, 21)
-        tt = tk.Frame(cab, bg=LATERAL)
-        tt.pack(side="left", padx=10)
-        tk.Label(tt, text=config.NOME_ASSISTENTE, bg=LATERAL, fg=TEXTO, font=UI.titulo(15)).pack(anchor="w")
-        selo = tk.Canvas(tt, height=18, width=10, bg=LATERAL, highlightthickness=0)
-        selo.pack(anchor="w", pady=(2, 0))
+        cab = tk.Canvas(lateral, height=64, bg=LATERAL, highlightthickness=0)
+        cab.pack(fill="x", padx=16, pady=(10, 12))
+        self.mini = cab
+        self._desenhar_mini(cab, 26, 32, 25)
+        cab.create_text(64, 22, text=config.NOME_ASSISTENTE.upper(), anchor="w", fill=TEXTO, font=UI.titulo(15))
         texto_v = f"v{J.CAMINHOS.VERSAO}"
         wv = tkfont.Font(font=UI.fonte(8, "bold")).measure(texto_v) + 14
-        selo.configure(width=wv)
-        ret_arredondado(selo, 0, 0, wv - 1, 17, 8, fill=orion_tema.mistura(LATERAL, self.acento, 0.18), outline="")
-        selo.create_text(wv / 2, 9, text=texto_v, fill=self.acento, font=UI.fonte(8, "bold"))
+        ret_arredondado(cab, 64, 36, 64 + wv, 53, 8, fill=orion_tema.mistura(LATERAL, self.acento, 0.18), outline="")
+        cab.create_text(64 + wv / 2, 44.5, text=texto_v, fill=self.acento, font=UI.fonte(8, "bold"))
 
         grupos = [("Assistente", [("geral", "Geral"), ("voz", "Voz e áudio"), ("escuta", "Escuta e ativação"),
                                   ("aparencia", "Aparência")]),
@@ -143,10 +146,10 @@ class Configuracoes(PaginasConfig):
                   ("Sistema", [("chaves", "Chaves de API"), ("sobre", "Sobre")])]
         self.paginas = [p for _, itens in grupos for p in itens]
         caixa = tk.Frame(lateral, bg=CONTROLE_BORDA, padx=1, pady=1)
-        caixa.pack(fill="x", padx=16, pady=(0, 6))
+        caixa.pack(fill="x", padx=16, pady=(0, 4))
         miolo = tk.Frame(caixa, bg=CAMPO)
         miolo.pack(fill="x")
-        tk.Label(miolo, text="\ue721", bg=CAMPO, fg=TEXTO3, font=UI.icone(10)).pack(side="left", padx=(10, 6))
+        tk.Label(miolo, text="", bg=CAMPO, fg=TEXTO3, font=UI.icone(10)).pack(side="left", padx=(10, 6))
         self.var_busca = tk.StringVar()
         self.campo_busca = tk.Entry(miolo, textvariable=self.var_busca, bg=CAMPO, fg=TEXTO, insertbackground=TEXTO,
                                     relief="flat", bd=0, highlightthickness=0, font=UI.fonte(10))
@@ -164,54 +167,44 @@ class Configuracoes(PaginasConfig):
         self._t_busca = None
         self._resultados = []
         self.subtitulos = {
-            "geral": "Perfil, nome do assistente e inicialização.",
+            "geral": "Perfil, personalidade, inicialização e recursos do assistente.",
             "voz": "Voz de resposta, velocidade da fala e efeitos sonoros.",
             "escuta": "Modo conversa, atalhos de ativação e sensibilidade do microfone.",
             "aparencia": "Tema, estilo do orb e legenda na tela.",
             "pastas": "Pastas em que o assistente pode procurar, abrir e editar arquivos.",
             "chaves": "Chaves dos serviços de IA usados para entender e responder.",
-            "integracoes": "Personalidade, alertas, reconhecimento do locutor, e-mail, OBS e WhatsApp.",
+            "integracoes": "Alertas, reconhecimento do locutor, e-mail, OBS e WhatsApp.",
             "barra": "Barra de tarefas e menu Iniciar próprios, integrados ao assistente.",
             "plugins": "Temas e recursos extras instalados na pasta de plugins.",
             "sobre": "Versão, registro de atividade e comandos de voz.",
         }
-        self.itens_nav = {}
-        self._estrela2 = orion_tema.tema().get("acento2", self.acento)
-        for titulo_grupo, itens in grupos:
-            tk.Label(lateral, text=titulo_grupo, bg=LATERAL, fg=TEXTO3, font=UI.fonte(9), anchor="w").pack(
-                fill="x", padx=26, pady=(14, 4))
-            for chave, nome in itens:
-                self.itens_nav[chave] = self._item_nav(lateral, chave, nome)
+        # cartão "Orion online" com a onda de áudio, no pé do menu
+        self.cartao_status = tk.Canvas(lateral, height=104, bg=LATERAL, highlightthickness=0)
+        self.cartao_status.pack(side="bottom", fill="x", padx=14, pady=(6, 14))
+        self.cartao_status.bind("<Configure>", lambda e: self._desenhar_status())
+        self._onda_fase = 0.0
+        self.nav = Navegacao(lateral, grupos, self.acento, orion_tema.tema().get("acento2", self.acento), self.mostrar)
+        self.nav.pack(fill="x", pady=(2, 0))
 
-        # rodapé da lateral: status e GitHub
-        rodape = tk.Frame(lateral, bg=LATERAL)
-        rodape.pack(side="bottom", fill="x", padx=16, pady=16)
-        status = tk.Frame(rodape, bg=LATERAL)
-        status.pack(fill="x")
-        self.ponto_status = tk.Canvas(status, width=10, height=10, bg=LATERAL, highlightthickness=0)
-        self.ponto_status.pack(side="left", padx=(2, 8))
-        self.texto_status = tk.Label(status, text="", bg=LATERAL, fg=TEXTO3, font=UI.fonte(9))
-        self.texto_status.pack(side="left")
-        git = tk.Label(rodape, text="Repositório no GitHub", bg=LATERAL, fg=TEXTO3, font=UI.fonte(9), cursor="hand2",
-                       anchor="w")
-        git.pack(fill="x", padx=(2, 0), pady=(8, 0))
-        git.bind("<Button-1>", lambda e: webbrowser.open(J.CAMINHOS.REPOSITORIO))
-        git.bind("<Enter>", lambda e: git.configure(fg=self.acento))
-        git.bind("<Leave>", lambda e: git.configure(fg=TEXTO3))
-        self._atualizar_status()
+        def caber(e):        # janela baixa: o menu vale mais que o cartão de status
+            cabe = e.height >= 160 + int(self.nav["height"]) + 124
+            if cabe != bool(self.cartao_status.winfo_ismapped()):
+                if cabe:
+                    self.cartao_status.pack(side="bottom", fill="x", padx=14, pady=(6, 14), before=self.nav)
+                else:
+                    self.cartao_status.pack_forget()
+        lateral.bind("<Configure>", caber)
 
         # --- conteúdo com rolagem ---
         direita = tk.Frame(top, bg=FUNDO)
         direita.pack(side="left", fill="both", expand=True)
-        self.cabecalho = tk.Canvas(direita, height=104, bg=FUNDO, highlightthickness=0)
+        self._rodape(direita)
+        self.cabecalho = tk.Canvas(direita, height=78, bg=FUNDO, highlightthickness=0)
         self.cabecalho.pack(fill="x")
-        self._img_cab = self._arte_cabecalho()
-        if self._img_cab:
-            self.cabecalho.create_image(0, 0, anchor="nw", image=self._img_cab)
-        self.titulo = self.cabecalho.create_text(32, 44, text="", anchor="w", fill=TEXTO, font=UI.titulo(26))
-        self.subtitulo = self.cabecalho.create_text(33, 80, text="", anchor="w", fill=TEXTO2, font=UI.fonte(10))
+        self.titulo = self.cabecalho.create_text(30, 34, text="", anchor="w", fill=TEXTO, font=UI.titulo(20))
+        self.subtitulo = self.cabecalho.create_text(31, 62, text="", anchor="w", fill=TEXTO3, font=UI.fonte(10))
         area = tk.Frame(direita, bg=FUNDO)
-        area.pack(fill="both", expand=True, padx=(18, 0))
+        area.pack(fill="both", expand=True, padx=(22, 0))
         self.rolagem = tk.Canvas(area, bg=FUNDO, highlightthickness=0)
         self.rolagem.pack(side="left", fill="both", expand=True)
         # cada página é um Frame dentro de `area`; depois de montada ela fica guardada (trocar é só mostrar/esconder)
@@ -219,7 +212,7 @@ class Configuracoes(PaginasConfig):
         self.conteudo = self.area
         self.janela_conteudo = self.rolagem.create_window(0, 0, anchor="nw", window=self.area)
         self.area.bind("<Configure>", lambda e: self.rolagem.configure(scrollregion=self.rolagem.bbox("all")))
-        self.rolagem.bind("<Configure>", lambda e: self.rolagem.itemconfigure(self.janela_conteudo, width=e.width - 30))
+        self.rolagem.bind("<Configure>", lambda e: self.rolagem.itemconfigure(self.janela_conteudo, width=e.width - 22))
         top.bind_all("<MouseWheel>", self._rolar)
 
         # --- aviso "Salvo" ---
@@ -228,45 +221,105 @@ class Configuracoes(PaginasConfig):
         self.atual = None
         self._cache = {}
         self._mt = self._mtimes()
-        self.mostrar("geral")
+        self.mostrar(pagina)
+        self._animar_onda()
         top.after(150, lambda: (top.lift(), top.focus_force()))
 
     # ---------- janela ----------
-    def _arte_cabecalho(self):
-        """Faixa do topo: brilho suave da cor do tema + estrelinhas (desenhada uma vez com o Pillow)."""
-        try:
-            import random
-            from PIL import Image, ImageDraw, ImageFilter, ImageTk
-            w, h = 1600, 104
-            T = orion_tema.tema()
-            img = Image.new("RGB", (w, h), FUNDO)
-            brilho = Image.new("L", (w, h), 0)
-            d = ImageDraw.Draw(brilho)
-            d.ellipse((w * 0.40, -h * 1.6, w * 0.85, h * 1.2), fill=30)
-            brilho = brilho.filter(ImageFilter.GaussianBlur(60))
-            img = Image.composite(Image.new("RGB", (w, h), T["acento"]), img, brilho)
-            d = ImageDraw.Draw(img)
-            rnd = random.Random(4)
-            for _ in range(70):
-                x, y, k = rnd.uniform(0, w), rnd.uniform(0, h), rnd.random()
-                cor = orion_tema.mistura(FUNDO, T["estrela"], 0.25 + 0.6 * k)
-                r = 0.6 + 1.1 * k ** 3
-                d.ellipse((x - r, y - r, x + r, y + r), fill=cor)
-            d.line((0, h - 1, w, h - 1), fill=BORDA)
-            return ImageTk.PhotoImage(img)
-        except Exception:
-            return None
+    def _rodape(self, pai):
+        """Pé da janela: versão à esquerda; "Restaurar padrões" e "Salvar" à direita (num Canvas só)."""
+        c = tk.Canvas(pai, height=46, bg=FUNDO, highlightthickness=0)
+        c.pack(side="bottom", fill="x")
+        acoes = {}
 
-    def _atualizar_status(self):
+        def desenhar(_=None):
+            c.delete("all")
+            W = c.winfo_width()
+            c.create_line(22, 0, W - 22, 0, fill=BORDA)
+            nome = config.NOME_ASSISTENTE.upper()
+            x = 30
+            for texto, cor, fonte in ((f"{nome} v{J.CAMINHOS.VERSAO}", self.acento, UI.fonte(9, "bold")),
+                                      ("•  Feito com", TEXTO3, UI.fonte(9)), ("♥", "#ff5f7e", UI.fonte(9)),
+                                      ("para você", TEXTO3, UI.fonte(9))):
+                x = c.bbox(c.create_text(x, 24, text=texto, anchor="w", fill=cor, font=fonte))[2] + 6
+            xr = W - 30
+            for chave, ic, texto in (("salvar", "", "Salvar configurações"),
+                                     ("restaurar", "", "Restaurar padrões")):
+                t = c.create_text(xr, 24, text=texto, anchor="e", fill=TEXTO2, font=UI.fonte(9), tags=chave)
+                x0 = c.bbox(t)[0]
+                c.create_text(x0 - 8, 24, text=ic, anchor="e", fill=self.acento, font=UI.icone(10), tags=chave)
+                acoes[chave] = t
+                xr = c.bbox(chave)[0] - 16
+                if chave == "salvar":
+                    c.create_line(xr, 15, xr, 33, fill=BORDA)
+                    xr -= 16
+        c.bind("<Configure>", desenhar)
+        for chave, fn in (("salvar", self._salvar_tudo), ("restaurar", self._restaurar_padroes)):
+            c.tag_bind(chave, "<Button-1>", lambda e, f=fn: f())
+            c.tag_bind(chave, "<Enter>", lambda e, k=chave: (c.configure(cursor="hand2"),
+                                                             c.itemconfigure(acoes[k], fill=TEXTO)))
+            c.tag_bind(chave, "<Leave>", lambda e, k=chave: (c.configure(cursor=""),
+                                                             c.itemconfigure(acoes[k], fill=TEXTO2)))
+
+    def _salvar_tudo(self):
+        """Tudo já salva na hora; isto só tira o foco da caixa de texto em edição (ela salva ao perder o foco)."""
+        self.top.focus_set()
+        self.top.after(10, lambda: self.salvo("Tudo salvo"))
+
+    def _desenhar_status(self):
+        c = self.cartao_status
+        W, H = c.winfo_width(), c.winfo_height()
+        if W < 40:
+            return
+        c.delete("all")
+        ret_arredondado(c, 0, 0, W - 1, H - 1, 12, fill=CARTAO, outline=BORDA)
+        self._barras_onda = []
+        n = max(10, int((W - 28) / 5))
+        for i in range(n):
+            x = 14 + i * 5
+            self._barras_onda.append(c.create_line(x, 40, x, 40, fill=self.acento, width=2, capstyle="round"))
+        c.create_oval(16, 69, 25, 78, fill="#4ade80", outline="", tags="ponto")
+        c.create_text(32, 73, text="", anchor="w", fill=TEXTO, font=UI.fonte(10, "bold"), tags="estado")
+        c.create_text(32, 91, text="", anchor="w", fill=TEXTO3, font=UI.fonte(8), tags="dica")
+        self._onda(True)
+
+    def _onda(self, forcar=False):
+        """Ondinha de áudio: barras com alturas que mudam devagar (só coords, nada é recriado)."""
+        import math
+        c = self.cartao_status
+        pausado = bool(getattr(self.E, "pausado", False))
+        if forcar or not pausado:
+            f, n = self._onda_fase, len(getattr(self, "_barras_onda", []))
+            for i, item in enumerate(self._barras_onda):
+                u = i / max(1, n - 1)
+                env = math.sin(math.pi * u) ** 1.5           # mais alta no meio
+                a = 0.15 + 0.85 * env * (0.55 + 0.45 * math.sin(f * 1.7 + i * 0.55) * math.sin(f * 0.9 + i * 0.23))
+                h = 2 + (0 if pausado else 24 * abs(a))
+                x = c.coords(item)[0]
+                c.coords(item, x, 38 - h / 2, x, 38 + h / 2)
+                c.itemconfigure(item, fill=orion_tema.mistura(CARTAO, self.acento, 0.35 + 0.65 * env))
+        c.itemconfigure("ponto", fill="#e8b04a" if pausado else "#4ade80")
+        c.itemconfigure("estado", text="Escuta pausada" if pausado else f"{config.NOME_ASSISTENTE} online")
+        c.itemconfigure("dica", text="Ative em Geral > Pausar escuta" if pausado else "Pronto para ajudar!")
+
+    def _animar_onda(self):
         try:
-            pausado = bool(getattr(self.E, "pausado", False))
-            cor = "#e8b04a" if pausado else "#4ade80"
-            self.ponto_status.delete("all")
-            self.ponto_status.create_oval(1, 1, 9, 9, fill=cor, outline="")
-            self.texto_status.configure(text="Escuta pausada" if pausado else "Escuta ativa")
-            self.top.after(1500, self._atualizar_status)
-        except tk.TclError:
+            if self.top.winfo_viewable():
+                self._onda_fase += 0.09
+                self._onda()
+            self.top.after(50, self._animar_onda)
+        except (tk.TclError, AttributeError):
             pass
+
+    def recriar(self, pagina=None):
+        """Monta a janela de novo, no mesmo lugar (ex.: o tema mudou e as cores de tudo mudam junto)."""
+        global _janela
+        for t in (getattr(self, "_t_aviso", None), self._t_busca):
+            if t:
+                self.top.after_cancel(t)
+        pagina = pagina or (self.atual if self.atual in dict(self.paginas) else "geral")
+        _janela = Configuracoes(self.app, self.E, pagina, top=self.top)
+        return _janela
 
     def _cor_acento(self):
         return orion_tema.tema()["acento"]
@@ -275,12 +328,15 @@ class Configuracoes(PaginasConfig):
         return orion_tema.TEMAS.get(nome or config.TEMA, orion_tema.TEMAS["gelo_dourado"])
 
     def _icone_janela(self):
+        """A pena do tema (a "folha" que aparece na barra de tarefas), em 64 e 32 px."""
         from PIL import ImageTk
-        self._img_icone = ImageTk.PhotoImage(orion_tema.icone_imagem(64))
-        return self._img_icone
+        from orion_ui_widgets import folha_imagem
+        T = orion_tema.tema()
+        self._img_icones = [ImageTk.PhotoImage(folha_imagem(T, n)) for n in (64, 32)]
+        return self._img_icones
 
     def _desenhar_mini(self, c, cx, cy, R, nome_tema=None):
-        """Orb pequeno (estilo Leve) para o cabeçalho e para escolher o tema."""
+        """Orb (o ícone do Orion) para o cabeçalho e para escolher o tema."""
         desenhar_orb_leve(c, cx, cy, R, self._tema(nome_tema))
 
     def fechar(self):
@@ -302,8 +358,8 @@ class Configuracoes(PaginasConfig):
     def salvo(self, texto="Salvo"):
         self.aviso.configure(text=f"✓  {texto}")
         visivel = bool(self.aviso.winfo_ismapped())
-        animar(self.aviso, 0.2, lambda k: self.aviso.place(relx=1.0, rely=1.0, x=-20,
-                                                          y=-20 if visivel else int(-20 + 26 * (1 - k)), anchor="se"))
+        animar(self.aviso, 0.2, lambda k: self.aviso.place(relx=1.0, rely=1.0, x=-24,
+                                                          y=-60 if visivel else int(-60 + 26 * (1 - k)), anchor="se"))
         if hasattr(self, "_t_aviso"):
             self.top.after_cancel(self._t_aviso)
         self._t_aviso = self.top.after(1600, self.aviso.place_forget)
@@ -314,51 +370,6 @@ class Configuracoes(PaginasConfig):
         self.salvo()
 
     # ---------- navegação ----------
-    def _item_nav(self, pai, chave, nome):
-        f = tk.Frame(pai, bg=LATERAL, cursor="hand2")
-        f.pack(fill="x", padx=10, pady=1)
-        ic = tk.Label(f, text=ICONES[chave], bg=LATERAL, fg=TEXTO3, font=UI.icone(12))
-        ic.pack(side="left", padx=(14, 12), pady=8)
-        tx = tk.Label(f, text=nome, bg=LATERAL, fg=TEXTO2, font=UI.fonte(10))
-        tx.pack(side="left")
-        estrela = tk.Canvas(f, width=14, height=14, bg=LATERAL, highlightthickness=0)
-        estrela.pack(side="right", padx=(0, 12))
-        partes = (f, ic, tx, estrela)
-
-        def cor(bg):
-            ativo = self.atual == chave
-            for w in partes:
-                w.configure(bg=bg)
-            ic.configure(fg=self.acento if ativo else TEXTO3)
-            tx.configure(fg=TEXTO if ativo else TEXTO2)
-            estrela.delete("all")
-            if ativo:      # estrela de quatro pontas (a do Orion), em vez da barrinha genérica
-                estrela.create_polygon(7, 0, 8.6, 5.4, 14, 7, 8.6, 8.6, 7, 14, 5.4, 8.6, 0, 7, 5.4, 5.4,
-                                       fill=self._estrela2, outline="")
-
-        estado = {"bg": LATERAL}
-
-        def pintar(bg):
-            estado["bg"] = bg
-            cor(bg)
-
-        def suave(alvo):
-            a = estado["bg"]
-            if a != alvo:
-                animar(f, 0.14, lambda k: pintar(orion_tema.mistura(a, alvo, k)))
-
-        for w in partes:
-            w.bind("<Button-1>", lambda e: self.mostrar(chave))
-            w.bind("<Enter>", lambda e: suave(NAV_SEL if self.atual == chave else NAV_HOVER))
-            w.bind("<Leave>", lambda e: suave(NAV_SEL if self.atual == chave else LATERAL))
-
-        def direto(bg):
-            if getattr(f, "_animacao", None):
-                f.after_cancel(f._animacao)
-                f._animacao = None
-            pintar(bg)
-        return direto
-
     @staticmethod
     def _mtimes():
         import orion_barra
@@ -395,14 +406,14 @@ class Configuracoes(PaginasConfig):
             self._cache.clear()
         recriar = chave == self.atual or chave not in self._cache
         self.atual = chave
-        for k, cor in self.itens_nav.items():
-            cor(NAV_SEL if k == chave else LATERAL)
+        self.nav.selecionar(chave)
         velho = None
         if recriar:
             velho = self._cache.pop(chave, None)
-            frame = tk.Frame(self.area, bg=FUNDO)
+            frame = self._nova_pagina()
             self.conteudo, self._linhas, self._painel = frame, {}, None
             getattr(self, f"pagina_{chave}")()
+            self._posicionar(frame)
             self._cache[chave] = (frame, self._linhas)
         frame, self._linhas = self._cache[chave]
         self.conteudo = frame
@@ -421,23 +432,84 @@ class Configuracoes(PaginasConfig):
 
         def passo(k):
             d = 14 * (1 - k)
-            c.coords(self.titulo, 32 + d, 44)
-            c.coords(self.subtitulo, 33 + d, 80)
+            c.coords(self.titulo, 30 + d, 34)
+            c.coords(self.subtitulo, 31 + d, 62)
             c.itemconfigure(self.titulo, fill=orion_tema.mistura(FUNDO, TEXTO, k))
-            c.itemconfigure(self.subtitulo, fill=orion_tema.mistura(FUNDO, TEXTO2, k))
+            c.itemconfigure(self.subtitulo, fill=orion_tema.mistura(FUNDO, TEXTO3, k))
         animar(c, 0.22, passo)
 
+    # ---------- grade de cartões ----------
+    def _nova_pagina(self):
+        """Frame de uma página: os cartões ficam em duas colunas (uma só se a janela for estreita),
+        cada um na coluna mais curta; os largos ocupam a linha toda."""
+        frame = tk.Frame(self.area, bg=FUNDO, height=10)
+        frame._blocos, frame._pendente, frame._cols = [], None, None
+        frame.bind("<Configure>", lambda e: self._agendar_grade(frame))
+        return frame
+
+    def bloco(self, w, largo=True):
+        """Põe um cartão (ou qualquer widget filho de self.conteudo) na grade da página."""
+        f = self.conteudo
+        if not hasattr(f, "_blocos"):            # índice da busca: nada é mostrado
+            w.pack()
+            return w
+        f._blocos.append((w, largo))
+        w.bind("<Configure>", lambda e: self._agendar_grade(f), add="+")
+        self._agendar_grade(f)
+        return w
+
+    def _agendar_grade(self, frame):
+        if frame._pendente is None:
+            frame._pendente = frame.after_idle(lambda: self._posicionar(frame))
+
+    def _posicionar(self, frame):
+        frame._pendente = None
+        if not frame.winfo_exists():
+            return
+        W = frame.winfo_width()
+        if W < 50:
+            W = max(400, self.rolagem.winfo_width() - 22)
+        E = 14
+        cols = 2 if W >= 760 else 1
+        L = (W - E * (cols - 1)) / cols
+        alt = [0] * cols
+        for w, largo in frame._blocos:
+            if not w.winfo_exists():
+                continue
+            h = w.winfo_reqheight()
+            if largo or cols == 1:
+                y = max(alt)
+                w.place(x=0, y=y, width=W)
+                alt = [y + h + E] * cols
+            else:
+                c = alt.index(min(alt))
+                w.place(x=round(c * (L + E)), y=alt[c], width=round(L))
+                alt[c] += h + E
+        H = max(10, int(max(alt)) + 10)
+        if int(frame["height"]) != H:
+            frame.configure(height=H)
+
     # ---------- blocos de página ----------
-    def secao(self, texto):
-        """Título da seção; as linhas seguintes entram num único painel."""
-        tk.Label(self.conteudo, text=texto, bg=FUNDO, fg=TEXTO, font=UI.titulo(12),
-                 anchor="w").pack(fill="x", padx=(12, 0), pady=(22, 8))
+    def secao(self, texto, icone=None, sub=None, largo=False):
+        """Cartão da seção (ícone, título e subtítulo); as linhas seguintes entram nele."""
+        if getattr(self, "_coleta", None) is not None:
+            self._painel = None
+            return None
+        ic, sb = self.SECOES.get(texto, (None, None))
+        self._painel = PainelLinhas(self.conteudo, icone or ic or "geral", texto, sub if sub is not None else sb,
+                                    self.acento)
+        self.bloco(self._painel, largo)
+        return self._painel
+
+    def titulo_secao(self, texto):
+        """Só um título, sem cartão (para listas que já são cartões, como a de plugins)."""
+        self.bloco(tk.Label(self.conteudo, text=texto, bg=FUNDO, fg=TEXTO, font=UI.titulo(12), anchor="w"))
         self._painel = None
 
     def _painel_atual(self):
         if getattr(self, "_painel", None) is None or not self._painel.winfo_exists():
             self._painel = PainelLinhas(self.conteudo)
-            self._painel.pack(fill="x", padx=(10, 0), pady=0)
+            self.bloco(self._painel, False)
         return self._painel
 
     def escala(self, p, opcoes, valor, ao_mudar, minimo, maximo, passo, formato):
@@ -446,16 +518,17 @@ class Configuracoes(PaginasConfig):
                        personalizado=lambda pai, v, mudou: Deslizador(pai, minimo, maximo, v, passo, formato, mudou,
                                                                       self.acento, largura=180).pack())
 
-    def linha(self, icone, titulo, descricao, controle_fn):
-        """Uma linha de configuração dentro do painel da seção: título, descrição e o controle à direita.
-        (`icone` ficou só por compatibilidade: as linhas não levam mais ícone.)"""
+    def linha(self, icone, titulo, descricao, controle_fn, cheio=False):
+        """Uma linha de configuração dentro do cartão da seção: título, descrição e o controle à direita.
+        (`icone` ficou só por compatibilidade: as linhas não levam ícone, o cartão leva.)"""
         if getattr(self, "_coleta", None) is not None:
-            self._coleta.append((titulo, descricao or ""))
+            if titulo:
+                self._coleta.append((titulo, descricao or ""))
             return None
         painel = self._painel_atual()
-        r = painel.adicionar(titulo, descricao)
+        r = painel.adicionar(titulo, descricao, cheio=cheio)
         controle_fn(r["ctrl"])
-        if hasattr(self, "_linhas"):
+        if hasattr(self, "_linhas") and titulo:
             self._linhas.setdefault(titulo, (painel, r))
         return r["ctrl"]
 
@@ -511,10 +584,9 @@ class Configuracoes(PaginasConfig):
             self._antes_busca = self.atual
         self.atual = "_busca"
         self._linhas = {}
-        for k, cor in self.itens_nav.items():
-            cor(LATERAL)
+        self.nav.selecionar(None)
         self._esconder_paginas()
-        self.conteudo = tk.Frame(self.area, bg=FUNDO)
+        self.conteudo = self._nova_pagina()
         self.conteudo.pack(fill="x")
         self._painel = None
         self.rolagem.yview_moveto(0)
@@ -526,7 +598,7 @@ class Configuracoes(PaginasConfig):
         pagina_atual = None
         for chave, nome, titulo, desc in achados:
             if chave != pagina_atual:
-                self.secao(nome)
+                self.secao(nome, icone=chave, sub=self.subtitulos.get(chave, ""), largo=True)
                 pagina_atual = chave
             self.linha("", titulo, desc or None,
                        lambda p, c=chave, t=titulo: Botao(p, "Abrir", lambda: self._ir(c, t)).pack())

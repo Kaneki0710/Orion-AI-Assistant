@@ -20,6 +20,7 @@ pub struct AppItem {
     pub nome: String,
     pub caminho: String,
     chave: String,
+    dica: String, // "" = app; senão de onde vem (ex.: Configurações do Windows)
 }
 
 static APPS: Mutex<Vec<AppItem>> = Mutex::new(Vec::new());
@@ -49,7 +50,7 @@ fn sem_acento(t: &str) -> String {
 }
 
 fn item(nome: &str, caminho: &str) -> AppItem {
-    AppItem { nome: nome.to_string(), caminho: caminho.to_string(), chave: sem_acento(nome) }
+    AppItem { nome: nome.to_string(), caminho: caminho.to_string(), chave: sem_acento(nome), dica: String::new() }
 }
 
 fn ruim(nome: &str) -> bool {
@@ -116,6 +117,99 @@ fn carregar(so_lista: bool) {
     }
 }
 
+/// Configurações do Windows e do Orion que a pesquisa do Iniciar encontra (nome, endereço, palavras extras).
+const CONFIGS_WINDOWS: &[(&str, &str, &str)] = &[
+    ("Configurações do Windows", "ms-settings:", "ajustes opcoes"),
+    ("Wi-Fi", "ms-settings:network-wifi", "internet rede wireless"),
+    ("Rede e Internet", "ms-settings:network-status", "conexao ethernet cabo"),
+    ("VPN", "ms-settings:network-vpn", "rede"),
+    ("Bluetooth e dispositivos", "ms-settings:bluetooth", "fone controle parear"),
+    ("Tela", "ms-settings:display", "monitor resolucao escala brilho video"),
+    ("Luz noturna", "ms-settings:nightlight", "tela amarela noite"),
+    ("Som", "ms-settings:sound", "audio volume microfone alto-falante"),
+    ("Notificações", "ms-settings:notifications", "avisos nao perturbe"),
+    ("Energia e bateria", "ms-settings:powersleep", "suspender economia desligar tela"),
+    ("Armazenamento", "ms-settings:storagesense", "disco espaco limpeza"),
+    ("Papel de parede", "ms-settings:personalization-background", "fundo personalizacao"),
+    ("Cores e modo escuro", "ms-settings:colors", "tema escuro claro destaque"),
+    ("Temas do Windows", "ms-settings:themes", "personalizacao"),
+    ("Barra de tarefas do Windows", "ms-settings:taskbar", "taskbar"),
+    ("Aplicativos instalados", "ms-settings:appsfeatures", "desinstalar programas apps"),
+    ("Aplicativos padrão", "ms-settings:defaultapps", "navegador padrao abrir com"),
+    ("Aplicativos de inicialização", "ms-settings:startupapps", "iniciar com o windows"),
+    ("Sua conta", "ms-settings:yourinfo", "usuario conta perfil"),
+    ("Data e hora", "ms-settings:dateandtime", "relogio fuso horario"),
+    ("Idioma e região", "ms-settings:regionlanguage", "lingua teclado"),
+    ("Mouse", "ms-settings:mousetouchpad", "cursor ponteiro touchpad"),
+    ("Digitação e teclado", "ms-settings:typing", "teclado corretor"),
+    ("Privacidade", "ms-settings:privacy", "permissoes camera microfone localizacao"),
+    ("Windows Update", "ms-settings:windowsupdate", "atualizacao atualizar"),
+    ("Segurança do Windows", "windowsdefender:", "antivirus defender firewall"),
+    ("Impressoras", "ms-settings:printers", "scanner impressora"),
+    ("Modo de jogo", "ms-settings:gaming-gamemode", "jogos game"),
+    ("Área de transferência", "ms-settings:clipboard", "copiar colar historico"),
+    ("Sobre o PC", "ms-settings:about", "sistema especificacoes nome do computador"),
+    ("Painel de controle", "control", "classico"),
+    ("Gerenciador de tarefas", "taskmgr", "processos travou fechar"),
+];
+
+const CONFIGS_ORION: &[(&str, &str, &str)] = &[
+    ("Orion: configurações", "orion:config:geral", "assistente jarvis"),
+    ("Orion: voz", "orion:config:voz", "falar voz assistente"),
+    ("Orion: escuta e microfone", "orion:config:escuta", "ouvir microfone"),
+    ("Orion: aparência", "orion:config:aparencia", "bolinha legenda tema"),
+    ("Orion: integrações", "orion:config:integracoes", "spotify apps"),
+    ("Orion: pastas", "orion:config:pastas", "arquivos"),
+    ("Orion: barra de tarefas e menu Iniciar", "orion:config:barra", "taskbar dock iniciar menu estilo"),
+    ("Orion: plugins e temas", "orion:config:plugins", "loja temas"),
+    ("Orion: chaves de API", "orion:config:chaves", "groq gemini"),
+];
+
+const ENERGIA: &[(&str, &str, &str)] = &[
+    ("Bloquear", "orion:energia:1", "\u{E72E}"),
+    ("Suspender", "orion:energia:2", "\u{E708}"),
+    ("Reiniciar", "orion:energia:3", "\u{E777}"),
+    ("Desligar", "orion:energia:4", "\u{E7E8}"),
+];
+
+fn itens_config(lista: &[(&str, &str, &str)], dica: &str) -> Vec<AppItem> {
+    // "wi-fi" também acha com "wifi"
+    lista.iter().map(|(n, c, p)| AppItem { nome: n.to_string(), caminho: c.to_string(),
+                                           chave: sem_acento(&format!("{n} {p} {}", n.replace('-', ""))), dica: dica.into() }).collect()
+}
+
+/// Símbolo (fonte de ícones) para o que não é um app de verdade.
+fn glifo_de(caminho: &str) -> Option<&'static str> {
+    if let Some(e) = ENERGIA.iter().find(|e| e.1 == caminho) {
+        return Some(e.2);
+    }
+    if caminho.starts_with("orion:config") || caminho.starts_with("ms-settings") {
+        Some("\u{E713}")
+    } else if caminho.starts_with("windowsdefender") {
+        Some("\u{E83D}")
+    } else if caminho.starts_with("shell:Personal") {
+        Some("\u{E8A5}")
+    } else if caminho.starts_with("shell:My Pictures") {
+        Some("\u{EB9F}")
+    } else if caminho.starts_with("shell:Downloads") {
+        Some("\u{E896}")
+    } else {
+        None
+    }
+}
+
+/// Buscadores da opção "Pesquisar na web" (nome, endereço antes do texto).
+fn buscador(id: &str) -> (&'static str, &'static str) {
+    match id {
+        "bing" => ("Bing", "https://www.bing.com/search?q="),
+        "duckduckgo" => ("DuckDuckGo", "https://duckduckgo.com/?q="),
+        "brave" => ("Brave", "https://search.brave.com/search?q="),
+        "ecosia" => ("Ecosia", "https://www.ecosia.org/search?q="),
+        "youtube" => ("YouTube", "https://www.youtube.com/results?search_query="),
+        _ => ("Google", "https://www.google.com/search?q="),
+    }
+}
+
 pub struct Opcoes {
     pub fundo: u32,
     pub destaque: u32,
@@ -129,29 +223,54 @@ pub struct Opcoes {
     pub cantos_menu: i32,
     pub opacidade: u8,
     pub pesquisa_web: bool,
+    /// "win11", "win10", "pesquisa" (só a barra, estilo Spotlight), "gnome" (grade em tela cheia) ou "kde" (categorias)
+    pub formato: String,
+    pub buscador: String,
+    pub pesquisa_config: bool,
+    pub mostrar_recentes: bool,
+    pub recentes: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Alvo {
     Fixado(usize),
+    Recente(usize),
     Lista(usize),
+    Categoria(usize),
+    Trilho(usize),
     Web,
     Energia,
     Usuario,
 }
+
+/// Categorias do formato KDE (nome, símbolo).
+const CATEGORIAS: &[(&str, &str)] = &[("Favoritos", "\u{E734}"), ("Todos os apps", "\u{E71D}"), ("Recentes", "\u{E81C}"),
+                                      ("Configurações", "\u{E713}"), ("Energia", "\u{E7E8}")];
+
+/// Botões da coluna da esquerda do formato Windows 10 (nome, endereço, símbolo). O último é a energia.
+const TRILHO: &[(&str, &str, &str)] = &[("Documentos", "shell:Personal", "\u{E8A5}"), ("Imagens", "shell:My Pictures", "\u{EB9F}"),
+                                        ("Configurações", "ms-settings:", "\u{E713}"), ("Energia", "", "\u{E7E8}")];
 
 struct Menu {
     hwnd: HWND,
     esc: f32,
     op: Opcoes,
     apps: Vec<AppItem>,
+    configs: Vec<AppItem>,
     fixados: Vec<AppItem>,
+    recentes: Vec<AppItem>,
+    /// o que a lista mostra agora (todos os apps, resultados da pesquisa ou a categoria escolhida)
+    vis: Vec<AppItem>,
     busca: String,
-    resultados: Vec<usize>,
+    cursor: usize,           // posição do cursor na pesquisa (em letras)
+    ancora: Option<usize>,   // começo da seleção (Shift + setas, Ctrl+A)
+    categoria: usize,
     sel: usize,
     rolagem: f32,
     rolagem_alvo: f32,
     max_rol: f32,
+    lista_lh: i32,
+    lista_alt: i32,
     hover: Option<Alvo>,
     anim: Vec<(Alvo, f32)>,
     areas: Vec<(Alvo, RECT)>,
@@ -170,6 +289,7 @@ struct Menu {
     cursor_t: Instant,
     arrasto: Option<(Alvo, i32, i32, HWND)>,
     base: Vec<u32>,
+    base_alt: i32,
     tela: Option<Tela>,
     vidro: crate::desenho::Vidro,
     lista_tela: Option<Tela>,
@@ -215,6 +335,9 @@ fn fechar_animado(hwnd: HWND) {
 
 fn icone_de(caminho: &str, tam: i32) -> isize {
     // o Explorer dá o ícone de verdade (inclusive dos apps da Store) no tamanho certo
+    if caminho.starts_with("orion:") {
+        return 0;
+    }
     let h = crate::shell::icone(caminho, tam);
     if h != 0 {
         return h;
@@ -236,6 +359,39 @@ fn nome_usuario() -> String {
 
 fn suave(k: f32) -> f32 {
     1.0 - (1.0 - k.clamp(0.0, 1.0)).powi(3)
+}
+
+/// Área útil do monitor onde a barra está (sem a própria barra).
+fn area_do_monitor(barra: &RECT) -> RECT {
+    unsafe {
+        let mon = MonitorFromRect(barra, MONITOR_DEFAULTTONEAREST);
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(mon, &mut mi) == 0 {
+            return RECT { left: barra.left, top: 0, right: barra.right, bottom: barra.top.max(600) };
+        }
+        let mut r = mi.rcWork;
+        // a barra do Orion pode não ter reservado espaço: tira ela de qualquer jeito
+        if barra.bottom >= mi.rcMonitor.bottom - 2 {
+            r.bottom = r.bottom.min(barra.top);
+        } else if barra.top <= mi.rcMonitor.top + 2 {
+            r.top = r.top.max(barra.bottom);
+        }
+        r
+    }
+}
+
+fn resolver(lista: &[String], apps: &[AppItem]) -> Vec<AppItem> {
+    let mut v = vec![];
+    for c in lista {
+        if let Some(a) = apps.iter().find(|a| a.caminho.eq_ignore_ascii_case(c)) {
+            v.push(a.clone());
+        } else if !c.is_empty() {
+            let nome = Path::new(c).file_stem().and_then(|s| s.to_str()).unwrap_or(c).to_string();
+            v.push(item(&nome, c));
+        }
+    }
+    v
 }
 
 /// Abre o menu (ou fecha, se já estiver aberto). `ancora_x` = onde está o botão Iniciar.
@@ -266,20 +422,31 @@ pub fn alternar(barra: &RECT, ancora_x: i32, esc: f32, op: Opcoes, glifos_face: 
             lpszClassName: classe.as_ptr(),
         };
         RegisterClassW(&wc);
-        let larg = (op.largura.clamp(420, 900) as f32 * esc) as i32 + 2 * SOMBRA;
-        let alt = (op.altura.clamp(420, 900) as f32 * esc) as i32 + 2 * SOMBRA;
         let margem = (10.0 * esc) as i32;
-        let x = if op.centro { barra.left + (barra.right - barra.left - larg) / 2 }
-                else { (ancora_x - SOMBRA).clamp(barra.left + margem - SOMBRA, (barra.right - larg - margem + SOMBRA).max(margem)) };
-        let em_cima = barra.top <= 0 && barra.bottom < 200;
-        let y = if em_cima { barra.bottom + margem - SOMBRA } else { barra.top - alt - margem + SOMBRA };
+        let area = area_do_monitor(barra);
+        let em_cima = barra.top <= area.top + 2 && barra.bottom < area.top + 200 && barra.top < 200;
+        let (x, y, larg, alt) = match op.formato.as_str() {
+            "gnome" => (area.left - SOMBRA, area.top - SOMBRA, area.right - area.left + 2 * SOMBRA, area.bottom - area.top + 2 * SOMBRA),
+            "pesquisa" => {
+                let larg = (op.largura.clamp(480, 900) as f32 * esc) as i32 + 2 * SOMBRA;
+                let alt = (((58 + 8 * 44 + 26) as f32) * esc) as i32 + 2 * SOMBRA;
+                (area.left + (area.right - area.left - larg) / 2, area.top + (area.bottom - area.top) / 5 - SOMBRA, larg, alt)
+            }
+            _ => {
+                let larg = (op.largura.clamp(420, 900) as f32 * esc) as i32 + 2 * SOMBRA;
+                let alt = (op.altura.clamp(420, 900) as f32 * esc) as i32 + 2 * SOMBRA;
+                let x = if op.centro { barra.left + (barra.right - barra.left - larg) / 2 }
+                        else { (ancora_x - SOMBRA).clamp(barra.left + margem - SOMBRA, (barra.right - larg - margem + SOMBRA).max(margem)) };
+                let y = if em_cima { barra.bottom + margem - SOMBRA } else { barra.top - alt - margem + SOMBRA };
+                (x, y, larg, alt)
+            }
+        };
         let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED, classe.as_ptr(), w("Iniciar").as_ptr(), WS_POPUP,
                                    x, y, larg, alt, 0, 0, inst, std::ptr::null());
         if hwnd == 0 {
             return;
         }
         let ui = w(&crate::desenho::fonte_ui());
-        let ui_semi = w(&crate::desenho::fonte_ui());
         let face = w(glifos_face);
         let q = ANTIALIASED_QUALITY as u32;
         let px = |v: f32| (v * esc) as i32;
@@ -296,35 +463,42 @@ pub fn alternar(barra: &RECT, ancora_x: i32, esc: f32, op: Opcoes, glifos_face: 
                 }
             }
         } else {
-            for c in &op.fixados {
-                if let Some(a) = apps.iter().find(|a| a.caminho.eq_ignore_ascii_case(c)) {
-                    fixados.push(a.clone());
-                } else if !c.is_empty() {
-                    let nome = Path::new(c).file_stem().and_then(|s| s.to_str()).unwrap_or(c).to_string();
-                    fixados.push(item(&nome, c));
-                }
-            }
+            fixados = resolver(&op.fixados, &apps);
         }
-        let m = Menu {
+        let recentes = if op.mostrar_recentes { resolver(&op.recentes, &apps) } else { vec![] };
+        let mut configs = vec![];
+        if op.pesquisa_config {
+            configs = itens_config(CONFIGS_WINDOWS, "Configurações do Windows");
+            configs.extend(itens_config(CONFIGS_ORION, "Configurações do Orion"));
+        }
+        let gnome = op.formato == "gnome";
+        let mut m = Menu {
             hwnd,
             esc,
             op,
-            resultados: (0..apps.len()).collect(),
             apps,
+            configs,
             fixados,
+            recentes,
+            vis: vec![],
             busca: String::new(),
+            cursor: 0,
+            ancora: None,
+            categoria: 1,
             sel: 0,
             rolagem: 0.0,
             rolagem_alvo: 0.0,
             max_rol: 0.0,
+            lista_lh: px(40.0),
+            lista_alt: px(360.0),
             hover: None,
             anim: vec![],
             areas: vec![],
             icones: HashMap::new(),
             fonte: CreateFontW(-px(12.5), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, q, 0, ui.as_ptr()),
             fonte_peq: CreateFontW(-px(11.5), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, q, 0, ui.as_ptr()),
-            fonte_tit: CreateFontW(-px(13.5), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, q, 0, ui_semi.as_ptr()),
-            fonte_busca: CreateFontW(-px(14.0), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, q, 0, ui.as_ptr()),
+            fonte_tit: CreateFontW(-px(13.5), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, q, 0, ui.as_ptr()),
+            fonte_busca: CreateFontW(-px(if gnome { 16.0 } else { 14.0 }), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, q, 0, ui.as_ptr()),
             glifos: CreateFontW(-px(16.0), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, q, 0, face.as_ptr()),
             usuario: nome_usuario(),
             abriu: Instant::now(),
@@ -335,12 +509,19 @@ pub fn alternar(barra: &RECT, ancora_x: i32, esc: f32, op: Opcoes, glifos_face: 
             cursor_t: Instant::now(),
             arrasto: None,
             base: vec![],
+            base_alt: 0,
             tela: None,
             vidro: Default::default(),
             lista_tela: None,
             ultimo_quadro: Instant::now(),
             animando: false,
         };
+        if m.op.formato == "kde" && m.fixados.is_empty() {
+            m.categoria = 1;
+        } else if m.op.formato == "kde" {
+            m.categoria = 0;
+        }
+        m.filtrar();
         MENU.with(|c| *c.borrow_mut() = Some(m));
         com(|m| m.desenhar());
         ShowWindow(hwnd, SW_SHOW);
@@ -349,6 +530,74 @@ pub fn alternar(barra: &RECT, ancora_x: i32, esc: f32, op: Opcoes, glifos_face: 
         animar(hwnd);
         SetTimer(hwnd, 2, 530, None); // cursor da pesquisa piscando
     }
+}
+
+// ---------------------------------------------------------------- caixa de pesquisa (texto)
+fn byte_de(s: &str, letra: usize) -> usize {
+    s.char_indices().nth(letra).map(|(b, _)| b).unwrap_or(s.len())
+}
+
+/// Onde fica a palavra anterior/seguinte (Ctrl + setas, Ctrl + Backspace).
+fn pular_palavra(s: &str, de: usize, frente: bool) -> usize {
+    let c: Vec<char> = s.chars().collect();
+    let mut i = de.min(c.len());
+    if frente {
+        while i < c.len() && c[i].is_whitespace() { i += 1; }
+        while i < c.len() && !c[i].is_whitespace() { i += 1; }
+    } else {
+        while i > 0 && c[i - 1].is_whitespace() { i -= 1; }
+        while i > 0 && !c[i - 1].is_whitespace() { i -= 1; }
+    }
+    i
+}
+
+fn copiar_texto(s: &str) {
+    use windows_sys::Win32::System::DataExchange::*;
+    use windows_sys::Win32::System::Memory::*;
+    let v: Vec<u16> = s.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        if OpenClipboard(0) == 0 {
+            return;
+        }
+        EmptyClipboard();
+        let h = GlobalAlloc(GMEM_MOVEABLE, v.len() * 2);
+        if !h.is_null() {
+            let p = GlobalLock(h) as *mut u16;
+            if !p.is_null() {
+                std::ptr::copy_nonoverlapping(v.as_ptr(), p, v.len());
+                GlobalUnlock(h);
+                if SetClipboardData(13, h as isize) == 0 {
+                    GlobalFree(h);
+                }
+            }
+        }
+        CloseClipboard();
+    }
+}
+
+fn colar_texto() -> String {
+    use windows_sys::Win32::System::DataExchange::*;
+    use windows_sys::Win32::System::Memory::*;
+    let mut s = String::new();
+    unsafe {
+        if OpenClipboard(0) == 0 {
+            return s;
+        }
+        let h = GetClipboardData(13);
+        if h != 0 {
+            let p = GlobalLock(h as *mut core::ffi::c_void) as *const u16;
+            if !p.is_null() {
+                let mut n = 0;
+                while *p.add(n) != 0 && n < 4096 {
+                    n += 1;
+                }
+                s = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
+                GlobalUnlock(h as *mut core::ffi::c_void);
+            }
+        }
+        CloseClipboard();
+    }
+    s.split(['\r', '\n']).filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 impl Menu {
@@ -360,26 +609,113 @@ impl Menu {
         self.anim.iter().find(|(x, _)| *x == a).map(|(_, v)| *v).unwrap_or(0.0)
     }
 
-    fn filtrar(&mut self) {
-        let q = sem_acento(self.busca.trim());
-        if q.is_empty() {
-            self.resultados = (0..self.apps.len()).collect();
-        } else {
-            // primeiro o que começa com o texto, depois o que tem uma palavra que começa, depois o que contém
-            let mut pont: Vec<(u8, usize)> = self.apps.iter().enumerate().filter_map(|(i, a)| {
-                if a.chave.starts_with(&q) {
-                    Some((0, i))
-                } else if a.chave.split([' ', '-', '_', '.']).any(|p| p.starts_with(&q)) {
-                    Some((1, i))
-                } else if a.chave.contains(&q) {
-                    Some((2, i))
-                } else {
-                    None
-                }
-            }).collect();
-            pont.sort();
-            self.resultados = pont.into_iter().map(|(_, i)| i).collect();
+    fn formato(&self) -> &str {
+        match self.op.formato.as_str() {
+            f @ ("win10" | "pesquisa" | "gnome" | "kde") => f,
+            _ => "win11",
         }
+    }
+
+    /// As setas e o Enter escolhem um item da lista (pesquisando, ou no formato só pesquisa).
+    fn teclado_na_lista(&self) -> bool {
+        !self.busca.is_empty() || self.formato() == "pesquisa"
+    }
+
+    fn tem_web(&self) -> bool {
+        !self.busca.trim().is_empty() && self.op.pesquisa_web
+    }
+
+    fn total_lista(&self) -> usize {
+        self.vis.len() + self.tem_web() as usize
+    }
+
+    // ---- edição da pesquisa
+    fn selecao(&self) -> Option<(usize, usize)> {
+        self.ancora.filter(|a| *a != self.cursor).map(|a| (a.min(self.cursor), a.max(self.cursor)))
+    }
+
+    fn texto_selecionado(&self) -> String {
+        self.selecao().map(|(a, b)| self.busca[byte_de(&self.busca, a)..byte_de(&self.busca, b)].to_string()).unwrap_or_default()
+    }
+
+    fn apagar_selecao(&mut self) -> bool {
+        let Some((a, b)) = self.selecao() else {
+            self.ancora = None;
+            return false;
+        };
+        let (ba, bb) = (byte_de(&self.busca, a), byte_de(&self.busca, b));
+        self.busca.replace_range(ba..bb, "");
+        self.cursor = a;
+        self.ancora = None;
+        true
+    }
+
+    fn inserir(&mut self, s: &str) {
+        self.apagar_selecao();
+        let b = byte_de(&self.busca, self.cursor);
+        self.busca.insert_str(b, s);
+        self.cursor += s.chars().count();
+        self.mudou_busca();
+    }
+
+    fn mudou_busca(&mut self) {
+        self.cursor = self.cursor.min(self.busca.chars().count());
+        self.cursor_t = Instant::now();
+        self.filtrar();
+    }
+
+    /// Move o cursor (com Shift estende a seleção).
+    fn mover_cursor(&mut self, para: usize, shift: bool) {
+        if shift {
+            self.ancora.get_or_insert(self.cursor);
+        } else {
+            self.ancora = None;
+        }
+        self.cursor = para.min(self.busca.chars().count());
+        self.cursor_t = Instant::now();
+    }
+
+    fn atualizar_vis(&mut self) {
+        let q = sem_acento(self.busca.trim());
+        self.vis = if !q.is_empty() {
+            // primeiro o que começa com o texto, depois o que tem uma palavra que começa, depois o que contém
+            let mut pont: Vec<(u8, usize, &AppItem)> = self.apps.iter().chain(self.configs.iter()).enumerate().filter_map(|(i, a)| {
+                let p = if a.chave.starts_with(&q) {
+                    0
+                } else if a.chave.split([' ', '-', '_', '.', ':']).any(|p| p.starts_with(&q)) {
+                    1
+                } else if a.chave.contains(&q) {
+                    2
+                } else {
+                    return None;
+                };
+                // configurações depois dos apps com a mesma pontuação
+                Some((p * 2 + !a.dica.is_empty() as u8, i, a))
+            }).collect();
+            pont.sort_by_key(|(p, i, _)| (*p, *i));
+            pont.into_iter().map(|(_, _, a)| a.clone()).collect()
+        } else {
+            match self.formato() {
+                "kde" => match self.categoria {
+                    0 => self.fixados.clone(),
+                    2 => self.recentes.clone(),
+                    3 => {
+                        let mut v = itens_config(CONFIGS_ORION, "Configurações do Orion");
+                        v.extend(itens_config(CONFIGS_WINDOWS, "Configurações do Windows"));
+                        v
+                    }
+                    4 => ENERGIA.iter().map(|(n, c, _)| item(n, c)).collect(),
+                    _ => self.apps.clone(),
+                },
+                "pesquisa" => self.recentes.clone(),
+                "win10" => self.recentes.iter().take(4).chain(self.apps.iter()).cloned().collect(),
+                _ => self.apps.clone(),
+            }
+        };
+    }
+
+    fn filtrar(&mut self) {
+        self.atualizar_vis();
         self.sel = 0;
         self.rolagem = 0.0;
         self.rolagem_alvo = 0.0;
@@ -395,7 +731,7 @@ impl Menu {
     }
 
     fn desenhar_icone_app(&mut self, t: &mut Tela, caminho: &str, nome: &str, x: i32, y: i32, tam: i32, alfa: f32) {
-        let ic = self.icone(caminho, tam.max(32));
+        let ic = if glifo_de(caminho).is_some() { 0 } else { self.icone(caminho, tam.max(32)) };
         if ic != 0 {
             if let Some(img) = tela::icone(ic, tam) {
                 t.imagem(&img, tam, tam, x, y, alfa);
@@ -404,8 +740,10 @@ impl Menu {
         }
         // sem ícone: um quadrado com a inicial ou o símbolo
         t.caixa(x as f32, y as f32, (x + tam) as f32, (y + tam) as f32, self.px(6.0) as f32, misturar(self.op.destaque, 0x000000, 0.35), alfa);
-        let (simbolo, f) = if caminho.starts_with("ms-settings") { ("\u{E713}".to_string(), self.glifos) }
-                           else { (nome.chars().next().unwrap_or('?').to_uppercase().collect(), self.fonte_tit) };
+        let (simbolo, f) = match glifo_de(caminho) {
+            Some(g) => (g.to_string(), self.glifos),
+            None => (nome.chars().next().unwrap_or('?').to_uppercase().collect(), self.fonte_tit),
+        };
         t.texto(&simbolo, f, RECT { left: x, top: y, right: x + tam, bottom: y + tam }, 1, 0xffffff, alfa);
     }
 
@@ -415,13 +753,230 @@ impl Menu {
             Some(f) => 1.0 - suave(f.elapsed().as_secs_f32() / 0.12),
             None => suave(self.abriu.elapsed().as_secs_f32() / 0.22),
         };
-        (((1.0 - k) * self.px(26.0) as f32) as i32 * if self.em_cima { -1 } else { 1 }, (k * 255.0) as u8)
+        // tela cheia (GNOME) só aparece; o resto desliza um pouquinho
+        let dist = match self.formato() { "gnome" => 0.0, "pesquisa" => self.px(12.0) as f32, _ => self.px(26.0) as f32 };
+        (((1.0 - k) * dist) as i32 * if self.em_cima { -1 } else { 1 }, (k * 255.0) as u8)
     }
 
     /// Só mexe a janela (sem redesenhar nada dentro) — usado nos quadros de abrir/fechar.
     fn mover(&self) {
         let (d, a) = self.janela_animada();
         Tela::mover(self.hwnd, self.pos.0, self.pos.1 + d, a);
+    }
+
+    fn cores(&self) -> (u32, u32, u32, u32) {
+        let fundo = if self.formato() == "gnome" { misturar(self.op.fundo, 0x000000, 0.45) } else { misturar(self.op.fundo, 0x202020, 0.55) };
+        let txt = self.op.texto;
+        (fundo, txt, misturar(txt, fundo, 0.42), misturar(fundo, 0xffffff, 0.075))
+    }
+
+    /// Caixa de pesquisa com cursor e seleção.
+    fn caixa_busca(&mut self, t: &mut Tela, caixa: RECT, raio: f32, dica: &str, linha: bool) {
+        let (fundo, txt, txt2, _) = self.cores();
+        t.caixa(caixa.left as f32, caixa.top as f32, caixa.right as f32, caixa.bottom as f32, raio, misturar(fundo, 0xffffff, 0.06), 1.0);
+        t.contorno(caixa.left as f32, caixa.top as f32, caixa.right as f32, caixa.bottom as f32, raio, 0xffffff, 0.06);
+        if linha {
+            t.caixa(caixa.left as f32 + raio.min(self.px(6.0) as f32), caixa.bottom as f32 - 2.0, caixa.right as f32 - raio.min(self.px(6.0) as f32),
+                    caixa.bottom as f32, 1.0, self.op.destaque, 1.0);
+        }
+        let ih = caixa.bottom - caixa.top;
+        let lupa = (ih as f32 * 0.9) as i32;
+        t.texto("\u{E721}", self.glifos, RECT { left: caixa.left + self.px(8.0), top: caixa.top, right: caixa.left + self.px(8.0) + lupa, bottom: caixa.bottom }, 1, txt2, 1.0);
+        let tx = RECT { left: caixa.left + self.px(14.0) + lupa, top: caixa.top, right: caixa.right - self.px(10.0), bottom: caixa.bottom };
+        if self.busca.is_empty() {
+            t.texto(dica, self.fonte_busca, tx, 0, txt2, 1.0);
+        } else {
+            let larg = |s: &str, f| tela::medir(s, f).0;
+            if let Some((a, b)) = self.selecao() {
+                let xa = tx.left + larg(&self.busca[..byte_de(&self.busca, a)], self.fonte_busca);
+                let xb = tx.left + larg(&self.busca[..byte_de(&self.busca, b)], self.fonte_busca);
+                t.caixa(xa as f32, (caixa.top + self.px(8.0)) as f32, xb.min(tx.right) as f32, (caixa.bottom - self.px(8.0)) as f32, 2.0, self.op.destaque, 0.45);
+            }
+            t.texto(&self.busca, self.fonte_busca, tx, 0, txt, 1.0);
+        }
+        if (self.cursor_t.elapsed().as_millis() / 530) % 2 == 0 {
+            let antes = &self.busca[..byte_de(&self.busca, self.cursor)];
+            let cx = (tx.left + if antes.is_empty() { 0 } else { tela::medir(antes, self.fonte_busca).0 } + 1).min(tx.right) as f32;
+            let folga = (ih as f32 * 0.27).max(self.px(8.0) as f32);
+            t.caixa(cx, caixa.top as f32 + folga, cx + 1.0, caixa.bottom as f32 - folga, 0.0, txt, 1.0);
+        }
+    }
+
+    /// Grade de apps (fixados, recentes, blocos do Win 10). Devolve a altura usada.
+    #[allow(clippy::too_many_arguments)]
+    fn grade(&mut self, t: &mut Tela, itens: &[AppItem], x: i32, y: i32, larg: i32, cols: i32, ch: i32, max_linhas: i32,
+             alvo: fn(usize) -> Alvo, blocos: bool) -> i32 {
+        let (fundo, txt, _, hover_c) = self.cores();
+        let cols = cols.max(1);
+        let cw = larg / cols;
+        let linhas = ((itens.len() as i32 + cols - 1) / cols).clamp(1, max_linhas.max(1));
+        for (i, a) in itens.iter().enumerate().take((linhas * cols) as usize) {
+            let cx = x + (i as i32 % cols) * cw;
+            let cy = y + (i as i32 / cols) * ch;
+            let hv = self.h(alvo(i));
+            if blocos {
+                // bloco do Windows 10: quadrado com a cor de destaque, ícone no meio e o nome embaixo
+                let g = self.px(2.0);
+                let r = RECT { left: cx + g, top: cy + g, right: cx + cw - g, bottom: cy + ch - g };
+                t.caixa(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32, self.px(self.op.cantos_menu.clamp(0, 4) as f32) as f32,
+                        misturar(misturar(self.op.destaque, fundo, 0.55), 0xffffff, 0.12 * hv), 1.0);
+                if hv > 0.01 {
+                    t.contorno(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32, 0.0, 0xffffff, 0.5 * hv);
+                }
+                let tam = self.px(32.0);
+                self.desenhar_icone_app(t, &a.caminho, &a.nome, (r.left + r.right - tam) / 2, r.top + (r.bottom - r.top - tam) / 2 - self.px(8.0), tam, 1.0);
+                t.texto(&a.nome, self.fonte_peq, RECT { left: r.left + self.px(6.0), top: r.bottom - self.px(24.0), right: r.right - self.px(4.0), bottom: r.bottom - self.px(4.0) }, 0, 0xffffff, 1.0);
+                self.areas.push((alvo(i), r));
+                continue;
+            }
+            let r = RECT { left: cx + self.px(2.0), top: cy, right: cx + cw - self.px(2.0), bottom: cy + ch - self.px(4.0) };
+            if hv > 0.01 {
+                t.caixa(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32, self.px(6.0) as f32, hover_c, hv);
+            }
+            let tam = self.px(32.0);
+            self.desenhar_icone_app(t, &a.caminho, &a.nome, (r.left + r.right - tam) / 2, r.top + self.px(12.0) - (hv * self.px(2.0) as f32) as i32, tam, 1.0);
+            let rn = RECT { left: r.left + self.px(4.0), top: r.top + self.px(50.0), right: r.right - self.px(4.0), bottom: r.bottom };
+            let cabe = tela::medir(&a.nome, self.fonte_peq).0 <= rn.right - rn.left;
+            t.texto(&a.nome, self.fonte_peq, rn, if cabe { 1 } else { 0 }, txt, 1.0);
+            self.areas.push((alvo(i), r));
+        }
+        linhas * ch
+    }
+
+    /// Lista (ou grade, com `grade = Some((colunas, altura da célula, ícone))`) com rolagem suave do que está em `vis`.
+    fn lista_rolavel(&mut self, t: &mut Tela, topo: i32, base_lista: i32, xl: i32, xr: i32, grade: Option<(i32, i32, i32)>) {
+        if base_lista - topo < self.px(20.0) {
+            return;
+        }
+        let (fundo, txt, txt2, hover_c) = self.cores();
+        let larg = self.tam.0;
+        let mut lista = match self.lista_tela.take() {
+            Some(l) if l.w == larg && l.h == base_lista - topo => l,
+            _ => Tela::nova(larg, base_lista - topo),
+        };
+        lista.limpar();
+        let lh = grade.map(|g| g.1).unwrap_or(self.px(40.0));
+        let cols = grade.map(|g| g.0.max(1)).unwrap_or(1);
+        let linhas = (self.vis.len() as i32 + cols - 1) / cols + self.tem_web() as i32;
+        self.lista_lh = lh;
+        self.lista_alt = base_lista - topo;
+        self.max_rol = (linhas * lh - (base_lista - topo - self.px(8.0))).max(0) as f32;
+        self.rolagem_alvo = self.rolagem_alvo.clamp(0.0, self.max_rol);
+        self.rolagem = self.rolagem.clamp(0.0, self.max_rol);
+        let rol = self.rolagem as i32;
+        let primeira = (rol / lh).max(0) as usize;
+        let visiveis = ((base_lista - topo) / lh + 2) as usize;
+        let teclado = self.teclado_na_lista();
+        let cw = (xr - xl) / cols;
+        let itens: Vec<(usize, AppItem)> = self.vis.iter().cloned().enumerate().skip(primeira * cols as usize).take(visiveis * cols as usize).collect();
+        for (k, a) in itens {
+            let ly = (k as i32 / cols) * lh - rol;
+            let lx = xl + (k as i32 % cols) * cw;
+            let selecionado = teclado && k == self.sel;
+            let hv = self.h(Alvo::Lista(k)).max(if selecionado { 1.0 } else { 0.0 });
+            if let Some((_, ch, tam)) = grade {
+                let r = RECT { left: lx + self.px(4.0), top: ly + self.px(2.0), right: lx + cw - self.px(4.0), bottom: ly + ch - self.px(4.0) };
+                if hv > 0.01 {
+                    lista.caixa(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32, self.px(12.0) as f32, misturar(fundo, 0xffffff, 0.1), hv);
+                }
+                self.desenhar_icone_app(&mut lista, &a.caminho, &a.nome, (r.left + r.right - tam) / 2, r.top + self.px(14.0), tam, 1.0);
+                // nome comprido: começa na esquerda e some num degradê (não invade a célula do lado)
+                let rn = RECT { left: r.left + self.px(6.0), top: r.top + self.px(22.0) + tam, right: r.right - self.px(6.0), bottom: r.bottom - self.px(4.0) };
+                let cabe = tela::medir(&a.nome, self.fonte).0 <= rn.right - rn.left;
+                lista.texto(&a.nome, self.fonte, rn, if cabe { 1 } else { 0 }, txt, 1.0);
+                self.areas.push((Alvo::Lista(k), RECT { top: (r.top + topo).max(topo), bottom: (r.bottom + topo).min(base_lista), ..r }));
+                continue;
+            }
+            let r = RECT { left: xl, top: ly, right: xr, bottom: ly + lh - self.px(2.0) };
+            if hv > 0.01 {
+                lista.caixa(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32, self.px(6.0) as f32,
+                            if selecionado { misturar(fundo, 0xffffff, 0.1) } else { hover_c }, hv);
+                if selecionado {
+                    lista.caixa(r.left as f32, (r.top + self.px(10.0)) as f32, (r.left + self.px(3.0)) as f32, (r.bottom - self.px(10.0)) as f32, 1.5, self.op.destaque, 1.0);
+                }
+            }
+            let tam = self.px(24.0);
+            self.desenhar_icone_app(&mut lista, &a.caminho, &a.nome, r.left + self.px(12.0) + (hv * self.px(2.0) as f32) as i32, (r.top + r.bottom - tam) / 2, tam, 1.0);
+            let wd = if a.dica.is_empty() { 0 } else { lista.texto(&a.dica, self.fonte_peq, RECT { left: r.left, top: r.top, right: r.right - self.px(12.0), bottom: r.bottom }, 2, txt2, 1.0) + self.px(16.0) };
+            lista.texto(&a.nome, self.fonte, RECT { left: r.left + self.px(48.0), top: r.top, right: r.right - self.px(8.0) - wd, bottom: r.bottom }, 0, txt, 1.0);
+            self.areas.push((Alvo::Lista(k), RECT { top: (r.top + topo).max(topo), bottom: (r.bottom + topo).min(base_lista), ..r }));
+        }
+        if self.tem_web() {
+            let k = self.vis.len();
+            let ly = ((k as i32 + cols - 1) / cols) * lh - rol;
+            let r = RECT { left: xl, top: ly, right: xr, bottom: ly + self.px(40.0) - self.px(2.0) };
+            let hv = self.h(Alvo::Web).max(if self.sel == k { 1.0 } else { 0.0 });
+            if hv > 0.01 {
+                lista.caixa(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32, self.px(6.0) as f32, misturar(fundo, 0xffffff, 0.09), hv);
+            }
+            lista.texto("\u{E774}", self.glifos, RECT { left: r.left + self.px(14.0), top: r.top, right: r.left + self.px(40.0), bottom: r.bottom }, 0, txt, 1.0);
+            let (nome_b, _) = buscador(&self.op.buscador);
+            lista.texto(&format!("Pesquisar no {nome_b}: {}", self.busca.trim()), self.fonte, RECT { left: r.left + self.px(48.0), top: r.top, right: r.right - self.px(8.0), bottom: r.bottom }, 0, txt, 1.0);
+            self.areas.push((Alvo::Web, RECT { top: (r.top + topo).max(topo), bottom: (r.bottom + topo).min(base_lista), ..r }));
+        }
+        if self.vis.is_empty() && !self.tem_web() && !self.busca.is_empty() {
+            lista.texto("Nada encontrado", self.fonte, RECT { left: xl, top: 0, right: xr, bottom: self.px(40.0) }, 1, txt2, 1.0);
+        }
+        // barrinha de rolagem fininha
+        if self.max_rol > 0.0 {
+            let alt_l = (base_lista - topo) as f32;
+            let prop = alt_l / (alt_l + self.max_rol);
+            let ph = (alt_l * prop).max(self.px(24.0) as f32);
+            let py = (alt_l - ph) * (self.rolagem / self.max_rol);
+            let bxr = (xr + self.px(8.0)).min(larg - SOMBRA - self.px(6.0)) as f32;
+            lista.caixa(bxr, py, bxr + self.px(3.0) as f32, py + ph, 1.5, txt2, 0.5);
+        }
+        // cola a lista com as bordas de cima/baixo esmaecendo (só as 10 linhas das pontas mudam; o resto é cópia direta)
+        let lw = lista.w;
+        let lhgt = lista.h;
+        {
+            let px = lista.pixels();
+            let fade = 10.min(lhgt / 2);
+            for yy in (0..fade).chain((lhgt - fade).max(fade)..lhgt) {
+                let f = (((yy as f32 + 0.5) / fade as f32).min((lhgt - yy) as f32 / fade as f32).clamp(0.0, 1.0) * 256.0) as u32;
+                for v in &mut px[(yy * lw) as usize..((yy + 1) * lw) as usize] {
+                    let e = |s: u32| ((((*v >> s) & 0xff) * f) >> 8) << s;
+                    *v = e(24) | e(16) | e(8) | e(0);
+                }
+            }
+        }
+        t.imagem(lista.pixels(), lw, lhgt, 0, topo, 1.0);
+        self.lista_tela = Some(lista);
+    }
+
+    fn titulo(&self, t: &mut Tela, s: &str, x: i32, y: i32, xr: i32) {
+        t.texto(s, self.fonte_tit, RECT { left: x, top: y, right: xr, bottom: y + self.px(22.0) }, 0, self.op.texto, 1.0);
+    }
+
+    /// Botão redondinho com símbolo (energia, trilho do Win 10).
+    fn botao_glifo(&mut self, t: &mut Tela, r: RECT, g: &str, alvo: Alvo) {
+        let (_, txt, _, hover_c) = self.cores();
+        let hv = self.h(alvo);
+        if hv > 0.01 {
+            t.caixa(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32, self.px(6.0) as f32, hover_c, hv);
+        }
+        t.texto(g, self.glifos, r, 1, txt, 1.0);
+        self.areas.push((alvo, r));
+    }
+
+    fn avatar(&self, t: &mut Tela, ax: f32, ay: f32, av: f32) {
+        t.caixa(ax, ay, ax + av, ay + av, av / 2.0, misturar(self.op.destaque, 0x000000, 0.3), 1.0);
+        let inicial: String = self.usuario.chars().next().unwrap_or('?').to_uppercase().collect();
+        t.texto(&inicial, self.fonte_tit, RECT { left: ax as i32, top: ay as i32, right: (ax + av) as i32, bottom: (ay + av) as i32 }, 1, 0xffffff, 1.0);
+    }
+
+    /// Altura do painel (no formato só pesquisa ele cresce conforme os resultados).
+    fn altura_painel(&self) -> i32 {
+        let cheia = self.tam.1 - 2 * SOMBRA;
+        if self.formato() != "pesquisa" {
+            return cheia;
+        }
+        let linhas = self.total_lista().min(8) as i32;
+        let barra = self.px(58.0);
+        if linhas == 0 && self.busca.is_empty() {
+            return barra;
+        }
+        (barra + self.px(10.0) + linhas.max(1) * self.px(44.0) + self.px(10.0)).min(cheia)
     }
 
     fn desenhar(&mut self) {
@@ -432,155 +987,75 @@ impl Menu {
         };
         // a janela inteira desliza (o desenho de dentro fica parado = bem mais leve)
         let (desloc_janela, alfa) = self.janela_animada();
-        let desloc = 0;
-        let fundo = misturar(self.op.fundo, 0x202020, 0.55);
-        let txt = self.op.texto;
-        let txt2 = misturar(txt, fundo, 0.42);
-        let hover_c = misturar(fundo, 0xffffff, 0.075);
-        let raio = self.px(self.op.cantos_menu.clamp(0, 24) as f32) as f32;
+        let (fundo, txt, _txt2, hover_c) = self.cores();
+        let formato = self.formato().to_string();
+        let raio = if formato == "gnome" { 0.0 } else { self.px(self.op.cantos_menu.clamp(0, 24) as f32) as f32 };
         let opac = (self.op.opacidade.max(60) as f32 / 255.0).min(0.985);
-        let (x0, y0, x1, y1) = (SOMBRA as f32, (SOMBRA + desloc) as f32, (larg - SOMBRA) as f32, (alt - SOMBRA + desloc) as f32);
-        if self.base.is_empty() {
-            for s in (1..=SOMBRA).rev() {
-                let a = 0.11 * (1.0 - s as f32 / SOMBRA as f32).powi(2);
-                t.caixa(x0 - s as f32 * 0.5, y0 - s as f32 * 0.2, x1 + s as f32 * 0.5, y1 + s as f32 * 0.8, raio + s as f32, 0, a);
+        let ap = self.altura_painel();
+        let (x0, y0, x1, y1) = (SOMBRA as f32, SOMBRA as f32, (larg - SOMBRA) as f32, (SOMBRA + ap) as f32);
+        if self.base.is_empty() || self.base_alt != ap {
+            t.limpar();
+            if formato != "gnome" {
+                for s in (1..=SOMBRA).rev() {
+                    let a = 0.11 * (1.0 - s as f32 / SOMBRA as f32).powi(2);
+                    t.caixa(x0 - s as f32 * 0.5, y0 - s as f32 * 0.2, x1 + s as f32 * 0.5, y1 + s as f32 * 0.8, raio + s as f32, 0, a);
+                }
             }
-            t.caixa(x0, y0, x1, y1, raio, fundo, opac);
+            t.caixa(x0, y0, x1, y1, raio, fundo, if formato == "gnome" { opac.min(0.93) } else { opac });
             self.base = t.pixels().to_vec();
+            self.base_alt = ap;
         } else {
             t.copiar_de(&self.base);
         }
         self.areas.clear();
-        let (bx0, by0, bx1, by1) = (SOMBRA, SOMBRA + desloc, larg - SOMBRA, alt - SOMBRA + desloc);
-        let m = self.px(24.0);
-        // caixa de pesquisa
-        let bh = self.px(38.0);
-        let caixa = RECT { left: bx0 + m, top: by0 + m, right: bx1 - m, bottom: by0 + m + bh };
-        t.caixa(caixa.left as f32, caixa.top as f32, caixa.right as f32, caixa.bottom as f32, self.px(6.0) as f32, misturar(fundo, 0xffffff, 0.06), 1.0);
-        t.contorno(caixa.left as f32, caixa.top as f32, caixa.right as f32, caixa.bottom as f32, self.px(6.0) as f32, 0xffffff, 0.06);
-        t.caixa(caixa.left as f32 + self.px(6.0) as f32, caixa.bottom as f32 - 2.0, caixa.right as f32 - self.px(6.0) as f32, caixa.bottom as f32, 1.0, self.op.destaque, 1.0);
-        t.texto("\u{E721}", self.glifos, RECT { left: caixa.left + self.px(10.0), top: caixa.top, right: caixa.left + self.px(34.0), bottom: caixa.bottom }, 0, txt2, 1.0);
-        let tx = RECT { left: caixa.left + self.px(42.0), top: caixa.top, right: caixa.right - self.px(10.0), bottom: caixa.bottom };
-        if self.busca.is_empty() {
-            t.texto("Digite para pesquisar apps, configurações e na web", self.fonte_busca, tx, 0, txt2, 1.0);
-        } else {
-            let wtxt = t.texto(&self.busca, self.fonte_busca, tx, 0, txt, 1.0);
-            if (self.cursor_t.elapsed().as_millis() / 530) % 2 == 0 {
-                let cx = (tx.left + wtxt + 1) as f32;
-                t.caixa(cx, caixa.top as f32 + self.px(10.0) as f32, cx + 1.0, caixa.bottom as f32 - self.px(10.0) as f32, 0.0, txt, 1.0);
-            }
+        let (bx0, by0, bx1, by1) = (SOMBRA, SOMBRA, larg - SOMBRA, SOMBRA + ap);
+        match formato.as_str() {
+            "pesquisa" => self.desenhar_pesquisa(&mut t, bx0, by0, bx1, by1),
+            "gnome" => self.desenhar_gnome(&mut t, bx0, by0, bx1, by1),
+            "kde" => self.desenhar_kde(&mut t, bx0, by0, bx1, by1, raio, opac),
+            "win10" => self.desenhar_win10(&mut t, bx0, by0, bx1, by1),
+            _ => self.desenhar_win11(&mut t, bx0, by0, bx1, by1, raio, opac, hover_c, txt),
         }
+        if formato != "gnome" {
+            t.contorno(x0, y0, x1, y1, raio, misturar(fundo, 0xffffff, 0.12), 1.0);
+        }
+        self.vidro.painel(self.hwnd, self.pos.0 + SOMBRA, self.pos.1 + desloc_janela + SOMBRA, self.tam.0 - 2 * SOMBRA, ap, raio as i32);
+        t.mostrar(self.hwnd, self.pos.0, self.pos.1 + desloc_janela, alfa);
+        self.tela = Some(t);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn desenhar_win11(&mut self, t: &mut Tela, bx0: i32, by0: i32, bx1: i32, by1: i32, raio: f32, opac: f32, hover_c: u32, txt: u32) {
+        let (fundo, ..) = self.cores();
+        let m = self.px(24.0);
+        let caixa = RECT { left: bx0 + m, top: by0 + m, right: bx1 - m, bottom: by0 + m + self.px(38.0) };
+        self.caixa_busca(t, caixa, self.px(6.0) as f32, "Digite para pesquisar apps, configurações e na web", true);
         let rodape_h = self.px(62.0);
         let mut y = caixa.bottom + self.px(22.0);
         let fundo_lista = by1 - rodape_h;
         if self.busca.is_empty() {
-            t.texto("Fixados", self.fonte_tit, RECT { left: bx0 + m + self.px(8.0), top: y, right: bx1, bottom: y + self.px(22.0) }, 0, txt, 1.0);
+            self.titulo(t, "Fixados", bx0 + m + self.px(8.0), y, bx1);
             y += self.px(32.0);
             let cols = self.op.colunas.clamp(3, 10);
-            let cw = (bx1 - bx0 - 2 * m) / cols;
-            let ch = self.px(84.0);
             let fix = self.fixados.clone();
-            let linhas_fix = ((fix.len() as i32 + cols - 1) / cols).clamp(1, 3);
-            for (i, a) in fix.iter().enumerate().take((linhas_fix * cols) as usize) {
-                let cx = bx0 + m + (i as i32 % cols) * cw;
-                let cy = y + (i as i32 / cols) * ch;
-                let r = RECT { left: cx + self.px(2.0), top: cy, right: cx + cw - self.px(2.0), bottom: cy + ch - self.px(4.0) };
-                let ent = 1.0;
-                let sobe = 0;
-                let hv = self.h(Alvo::Fixado(i));
-                if hv > 0.01 {
-                    t.caixa(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32, self.px(6.0) as f32, hover_c, hv);
-                }
-                let tam = self.px(32.0);
-                self.desenhar_icone_app(&mut t, &a.caminho, &a.nome, (r.left + r.right - tam) / 2, r.top + self.px(12.0) + sobe - (hv * self.px(2.0) as f32) as i32, tam, ent);
-                t.texto(&a.nome, self.fonte_peq, RECT { left: r.left + self.px(4.0), top: r.top + self.px(50.0) + sobe, right: r.right - self.px(4.0), bottom: r.bottom }, 1, txt, ent);
-                self.areas.push((Alvo::Fixado(i), r));
+            y += self.grade(t, &fix, bx0 + m, y, bx1 - bx0 - 2 * m, cols, self.px(84.0), 3, Alvo::Fixado, false) + self.px(10.0);
+            if !self.recentes.is_empty() {
+                self.titulo(t, "Recentes", bx0 + m + self.px(8.0), y, bx1);
+                y += self.px(32.0);
+                let rec = self.recentes.clone();
+                y += self.grade(t, &rec, bx0 + m, y, bx1 - bx0 - 2 * m, cols, self.px(84.0), 1, Alvo::Recente, false) + self.px(10.0);
             }
-            y += linhas_fix * ch + self.px(10.0);
             if !self.op.mostrar_todos {
                 y = fundo_lista;
             } else {
-                t.texto("Todos os apps", self.fonte_tit, RECT { left: bx0 + m + self.px(8.0), top: y, right: bx1, bottom: y + self.px(22.0) }, 0, txt, 1.0);
+                self.titulo(t, "Todos os apps", bx0 + m + self.px(8.0), y, bx1);
                 y += self.px(30.0);
             }
         } else {
-            t.texto("Melhor resultado e apps", self.fonte_tit, RECT { left: bx0 + m + self.px(8.0), top: y, right: bx1, bottom: y + self.px(22.0) }, 0, txt, 1.0);
+            self.titulo(t, "Melhor resultado e apps", bx0 + m + self.px(8.0), y, bx1);
             y += self.px(30.0);
         }
-        // lista (todos os apps ou resultados), com rolagem suave
-        if y < fundo_lista {
-            let lh = self.px(40.0);
-            let topo = y;
-            let base_lista = fundo_lista - self.px(4.0);
-            let mut lista = match self.lista_tela.take() {
-                Some(l) if l.w == larg && l.h == base_lista - topo => l,
-                _ => Tela::nova(larg, base_lista - topo),
-            };
-            lista.limpar();
-            let total = self.resultados.len() as i32 + if self.busca.is_empty() || !self.op.pesquisa_web { 0 } else { 1 };
-            self.max_rol = (total * lh - (base_lista - topo - self.px(8.0))).max(0) as f32;
-            self.rolagem_alvo = self.rolagem_alvo.clamp(0.0, self.max_rol);
-            self.rolagem = self.rolagem.clamp(0.0, self.max_rol);
-            let rol = self.rolagem as i32;
-            let primeiro = (rol / lh).max(0) as usize;
-            let visiveis = ((base_lista - topo) / lh + 2) as usize;
-            let res = self.resultados.clone();
-            for (k, &idx) in res.iter().enumerate().skip(primeiro).take(visiveis) {
-                let ly = k as i32 * lh - rol;
-                let r = RECT { left: bx0 + m, top: ly, right: bx1 - m, bottom: ly + lh - self.px(2.0) };
-                let selecionado = !self.busca.is_empty() && k == self.sel;
-                let hv = self.h(Alvo::Lista(k)).max(if selecionado { 1.0 } else { 0.0 });
-                if hv > 0.01 {
-                    lista.caixa(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32, self.px(6.0) as f32,
-                                if selecionado { misturar(fundo, 0xffffff, 0.1) } else { hover_c }, hv);
-                    if selecionado {
-                        lista.caixa(r.left as f32, (r.top + self.px(10.0)) as f32, (r.left + self.px(3.0)) as f32, (r.bottom - self.px(10.0)) as f32, 1.5, self.op.destaque, 1.0);
-                    }
-                }
-                let a = self.apps[idx].clone();
-                let tam = self.px(24.0);
-                self.desenhar_icone_app(&mut lista, &a.caminho, &a.nome, r.left + self.px(12.0) + (hv * self.px(2.0) as f32) as i32, (r.top + r.bottom - tam) / 2, tam, 1.0);
-                lista.texto(&a.nome, self.fonte, RECT { left: r.left + self.px(48.0), top: r.top, right: r.right - self.px(8.0), bottom: r.bottom }, 0, txt, 1.0);
-                self.areas.push((Alvo::Lista(k), RECT { top: r.top + topo, bottom: (r.bottom + topo).min(base_lista), ..r }));
-            }
-            if !self.busca.is_empty() && self.op.pesquisa_web {
-                let k = self.resultados.len();
-                let ly = k as i32 * lh - rol;
-                let r = RECT { left: bx0 + m, top: ly, right: bx1 - m, bottom: ly + lh - self.px(2.0) };
-                let hv = self.h(Alvo::Web).max(if self.sel == k { 1.0 } else { 0.0 });
-                if hv > 0.01 {
-                    lista.caixa(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32, self.px(6.0) as f32, misturar(fundo, 0xffffff, 0.09), hv);
-                }
-                lista.texto("\u{E774}", self.glifos, RECT { left: r.left + self.px(14.0), top: r.top, right: r.left + self.px(40.0), bottom: r.bottom }, 0, txt, 1.0);
-                lista.texto(&format!("Pesquisar na web: {}", self.busca), self.fonte, RECT { left: r.left + self.px(48.0), top: r.top, right: r.right - self.px(8.0), bottom: r.bottom }, 0, txt, 1.0);
-                self.areas.push((Alvo::Web, RECT { top: r.top + topo, bottom: r.bottom + topo, ..r }));
-            }
-            // barrinha de rolagem fininha
-            if self.max_rol > 0.0 {
-                let alt_l = (base_lista - topo) as f32;
-                let prop = alt_l / (alt_l + self.max_rol);
-                let ph = (alt_l * prop).max(self.px(24.0) as f32);
-                let py = (alt_l - ph) * (self.rolagem / self.max_rol);
-                let bxr = (bx1 - self.px(10.0)) as f32;
-                lista.caixa(bxr, py, bxr + self.px(3.0) as f32, py + ph, 1.5, txt2, 0.5);
-            }
-            // cola a lista com as bordas de cima/baixo esmaecendo (só as 10 linhas das pontas mudam; o resto é cópia direta)
-            let lw = lista.w;
-            let lhgt = lista.h;
-            {
-                let px = lista.pixels();
-                let fade = 10.min(lhgt / 2);
-                for yy in (0..fade).chain((lhgt - fade).max(fade)..lhgt) {
-                    let f = (((yy as f32 + 0.5) / fade as f32).min((lhgt - yy) as f32 / fade as f32).clamp(0.0, 1.0) * 256.0) as u32;
-                    for v in &mut px[(yy * lw) as usize..((yy + 1) * lw) as usize] {
-                        let e = |s: u32| ((((*v >> s) & 0xff) * f) >> 8) << s;
-                        *v = e(24) | e(16) | e(8) | e(0);
-                    }
-                }
-            }
-            t.imagem(lista.pixels(), lw, lhgt, 0, topo, 1.0);
-            self.lista_tela = Some(lista);
-        }
+        self.lista_rolavel(t, y, fundo_lista - self.px(4.0), bx0 + m, bx1 - m, None);
         // rodapé: usuário e energia
         let ry = by1 - rodape_h;
         t.caixa(bx0 as f32, ry as f32, bx1 as f32, by1 as f32, raio, 0x000000, 0.2);
@@ -595,23 +1070,144 @@ impl Menu {
         let av = self.px(28.0) as f32;
         let ax = (ur.left + self.px(8.0)) as f32;
         let ay = (ur.top + ur.bottom) as f32 / 2.0 - av / 2.0;
-        t.caixa(ax, ay, ax + av, ay + av, av / 2.0, misturar(self.op.destaque, 0x000000, 0.3), 1.0);
-        let inicial: String = self.usuario.chars().next().unwrap_or('?').to_uppercase().collect();
-        t.texto(&inicial, self.fonte_tit, RECT { left: ax as i32, top: ay as i32, right: (ax + av) as i32, bottom: (ay + av) as i32 }, 1, 0xffffff, 1.0);
+        self.avatar(t, ax, ay, av);
         t.texto(&self.usuario.clone(), self.fonte, RECT { left: (ax + av) as i32 + self.px(10.0), top: ur.top, right: ur.right, bottom: ur.bottom }, 0, txt, 1.0);
         self.areas.push((Alvo::Usuario, ur));
         let er = RECT { left: bx1 - m - self.px(40.0), top: ry + self.px(12.0), right: bx1 - m, bottom: by1 - self.px(12.0) };
-        let he = self.h(Alvo::Energia);
-        if he > 0.01 {
-            t.caixa(er.left as f32, er.top as f32, er.right as f32, er.bottom as f32, self.px(6.0) as f32, hover_c, he);
+        self.botao_glifo(t, er, "\u{E7E8}", Alvo::Energia);
+    }
+
+    /// Windows 10: coluna fininha de botões, lista de apps no meio e blocos (fixados) à direita.
+    fn desenhar_win10(&mut self, t: &mut Tela, bx0: i32, by0: i32, bx1: i32, by1: i32) {
+        let (fundo, ..) = self.cores();
+        let trilho = self.px(48.0);
+        t.caixa(bx0 as f32, by0 as f32, (bx0 + trilho) as f32, by1 as f32, 0.0, misturar(fundo, 0x000000, 0.25), 0.6);
+        // trilho: usuário em cima dos outros, energia por último
+        let bh = self.px(44.0);
+        let mut y = by1 - self.px(6.0) - bh * TRILHO.len() as i32;
+        let uy = y - bh;
+        let ur = RECT { left: bx0 + self.px(4.0), top: uy, right: bx0 + trilho - self.px(4.0), bottom: uy + bh };
+        let hu = self.h(Alvo::Usuario);
+        if hu > 0.01 {
+            let (.., hover_c) = self.cores();
+            t.caixa(ur.left as f32, ur.top as f32, ur.right as f32, ur.bottom as f32, self.px(6.0) as f32, hover_c, hu);
         }
-        t.texto("\u{E7E8}", self.glifos, er, 1, txt, 1.0);
-        self.areas.push((Alvo::Energia, er));
-        t.contorno(x0, y0, x1, y1, raio, misturar(fundo, 0xffffff, 0.12), 1.0);
-        self.vidro.painel(self.hwnd, self.pos.0 + SOMBRA, self.pos.1 + desloc_janela + SOMBRA, self.tam.0 - 2 * SOMBRA,
-                          self.tam.1 - 2 * SOMBRA, raio as i32);
-        t.mostrar(self.hwnd, self.pos.0, self.pos.1 + desloc_janela, alfa);
-        self.tela = Some(t);
+        let av = self.px(26.0) as f32;
+        self.avatar(t, (ur.left + ur.right) as f32 / 2.0 - av / 2.0, (ur.top + ur.bottom) as f32 / 2.0 - av / 2.0, av);
+        self.areas.push((Alvo::Usuario, ur));
+        for (i, (_, _, g)) in TRILHO.iter().enumerate() {
+            let r = RECT { left: bx0 + self.px(4.0), top: y, right: bx0 + trilho - self.px(4.0), bottom: y + bh };
+            self.botao_glifo(t, r, g, if i == TRILHO.len() - 1 { Alvo::Energia } else { Alvo::Trilho(i) });
+            y += bh;
+        }
+        // lista de apps
+        let m = self.px(12.0);
+        let lx0 = bx0 + trilho + m;
+        let lista_w = ((bx1 - bx0) as f32 * 0.42) as i32;
+        let lx1 = lx0 + lista_w;
+        let caixa = RECT { left: lx0, top: by1 - m - self.px(36.0), right: lx1, bottom: by1 - m };
+        let mut topo = by0 + m;
+        if self.busca.is_empty() && !self.recentes.is_empty() {
+            self.titulo(t, "Recentes e todos os apps", lx0 + self.px(6.0), topo, lx1);
+            topo += self.px(28.0);
+        } else if !self.busca.is_empty() {
+            self.titulo(t, "Melhor resultado", lx0 + self.px(6.0), topo, lx1);
+            topo += self.px(28.0);
+        }
+        self.lista_rolavel(t, topo, caixa.top - self.px(8.0), lx0, lx1, None);
+        self.caixa_busca(t, caixa, self.px(self.op.cantos_menu.clamp(0, 6) as f32) as f32, "Pesquisar", true);
+        // blocos
+        let tx0 = lx1 + self.px(20.0);
+        let tx1 = bx1 - m;
+        self.titulo(t, "Fixados", tx0 + self.px(2.0), by0 + m, tx1);
+        let cel = self.px(100.0);
+        let cols = ((tx1 - tx0) / cel).max(1);
+        let fix = self.fixados.clone();
+        let linhas = ((by1 - by0 - self.px(60.0)) / cel).max(1);
+        self.grade(t, &fix, tx0, by0 + m + self.px(32.0), cols * cel, cols, cel, linhas, Alvo::Fixado, true);
+    }
+
+    /// Só pesquisa (estilo Spotlight / Raycast): uma barra grande; os resultados aparecem embaixo.
+    fn desenhar_pesquisa(&mut self, t: &mut Tela, bx0: i32, by0: i32, bx1: i32, by1: i32) {
+        let (fundo, ..) = self.cores();
+        let m = self.px(10.0);
+        let caixa = RECT { left: bx0 + m, top: by0 + m, right: bx1 - m, bottom: by0 + self.px(58.0) - m };
+        let (nome_b, _) = buscador(&self.op.buscador);
+        let dica = if self.op.pesquisa_web { format!("Pesquisar apps, configurações ou no {nome_b}") } else { "Pesquisar apps e configurações".into() };
+        let raio = self.px(self.op.cantos_menu.clamp(0, 12) as f32) as f32;
+        self.caixa_busca(t, caixa, raio, &dica, false);
+        if by1 - by0 > self.px(60.0) {
+            t.caixa((bx0 + m) as f32, (by0 + self.px(58.0)) as f32, (bx1 - m) as f32, (by0 + self.px(59.0)) as f32, 0.0, misturar(fundo, 0xffffff, 0.1), 1.0);
+            self.lista_rolavel(t, by0 + self.px(66.0), by1 - self.px(6.0), bx0 + m, bx1 - m, None);
+        }
+    }
+
+    /// GNOME: tela inteira escurecida, pesquisa no alto e a grade de todos os apps.
+    fn desenhar_gnome(&mut self, t: &mut Tela, bx0: i32, by0: i32, bx1: i32, by1: i32) {
+        let cx = (bx0 + bx1) / 2;
+        let bw = self.px(440.0).min(bx1 - bx0 - self.px(40.0));
+        let caixa = RECT { left: cx - bw / 2, top: by0 + self.px(36.0), right: cx + bw / 2, bottom: by0 + self.px(36.0 + 42.0) };
+        self.caixa_busca(t, caixa, self.px(21.0) as f32, "Digite para pesquisar", false);
+        let er = RECT { left: bx1 - self.px(64.0), top: by0 + self.px(20.0), right: bx1 - self.px(20.0), bottom: by0 + self.px(64.0) };
+        self.botao_glifo(t, er, "\u{E7E8}", Alvo::Energia);
+        let topo = caixa.bottom + self.px(40.0);
+        if self.busca.is_empty() {
+            let cel = self.px(136.0);
+            let largura = (bx1 - bx0 - self.px(160.0)).min(cel * 8);
+            let cols = (largura / cel).max(3);
+            let xl = cx - cols * cel / 2;
+            self.lista_rolavel(t, topo, by1 - self.px(30.0), xl, xl + cols * cel, Some((cols, self.px(130.0), self.px(64.0))));
+        } else {
+            let lw = self.px(640.0).min(bx1 - bx0 - self.px(40.0));
+            self.lista_rolavel(t, topo, by1 - self.px(30.0), cx - lw / 2, cx + lw / 2, None);
+        }
+    }
+
+    /// KDE (Kickoff): usuário e pesquisa em cima, categorias à esquerda e a lista à direita.
+    #[allow(clippy::too_many_arguments)]
+    fn desenhar_kde(&mut self, t: &mut Tela, bx0: i32, by0: i32, bx1: i32, by1: i32, raio: f32, opac: f32) {
+        let (fundo, txt, txt2, hover_c) = self.cores();
+        let cab = self.px(60.0);
+        // cabeçalho mais escuro
+        t.caixa(bx0 as f32, by0 as f32, bx1 as f32, (by0 + cab) as f32, raio, 0x000000, 0.18);
+        t.caixa(bx0 as f32, (by0 + cab) as f32 - raio, bx1 as f32, (by0 + cab) as f32, 0.0, fundo, opac);
+        t.caixa(bx0 as f32, (by0 + cab) as f32 - raio, bx1 as f32, (by0 + cab) as f32, 0.0, 0x000000, 0.18);
+        t.caixa(bx0 as f32, (by0 + cab) as f32, bx1 as f32, (by0 + cab + 1) as f32, 0.0, misturar(fundo, 0xffffff, 0.1), 1.0);
+        let m = self.px(12.0);
+        let av = self.px(34.0) as f32;
+        let ur = RECT { left: bx0 + m - self.px(4.0), top: by0 + self.px(8.0), right: bx0 + self.px(200.0), bottom: by0 + cab - self.px(8.0) };
+        let hu = self.h(Alvo::Usuario);
+        if hu > 0.01 {
+            t.caixa(ur.left as f32, ur.top as f32, ur.right as f32, ur.bottom as f32, self.px(6.0) as f32, hover_c, hu);
+        }
+        self.avatar(t, (bx0 + m) as f32, (by0 + cab / 2) as f32 - av / 2.0, av);
+        t.texto(&self.usuario.clone(), self.fonte_tit, RECT { left: bx0 + m + av as i32 + self.px(10.0), top: ur.top, right: ur.right, bottom: ur.bottom }, 0, txt, 1.0);
+        self.areas.push((Alvo::Usuario, ur));
+        let caixa = RECT { left: bx0 + self.px(210.0), top: by0 + self.px(13.0), right: bx1 - m, bottom: by0 + cab - self.px(13.0) };
+        self.caixa_busca(t, caixa, self.px(4.0) as f32, "Pesquisar...", false);
+        // categorias
+        let col = self.px(196.0);
+        let ch = self.px(40.0);
+        let mut y = by0 + cab + m;
+        let pesquisando = !self.busca.is_empty();
+        for (i, (nome, g)) in CATEGORIAS.iter().enumerate() {
+            if i == 2 && self.recentes.is_empty() {
+                continue;
+            }
+            let r = RECT { left: bx0 + m - self.px(4.0), top: y, right: bx0 + col, bottom: y + ch - self.px(2.0) };
+            let atual = !pesquisando && self.categoria == i;
+            let hv = self.h(Alvo::Categoria(i)).max(if atual { 1.0 } else { 0.0 });
+            if hv > 0.01 {
+                t.caixa(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32, self.px(4.0) as f32,
+                        if atual { misturar(self.op.destaque, fundo, 0.6) } else { hover_c }, hv);
+            }
+            t.texto(g, self.glifos, RECT { left: r.left + self.px(8.0), top: r.top, right: r.left + self.px(34.0), bottom: r.bottom }, 1, if atual { txt } else { txt2 }, 1.0);
+            t.texto(nome, self.fonte, RECT { left: r.left + self.px(44.0), top: r.top, right: r.right, bottom: r.bottom }, 0, txt, 1.0);
+            self.areas.push((Alvo::Categoria(i), r));
+            y += ch;
+        }
+        t.caixa((bx0 + col + m) as f32, (by0 + cab + m) as f32, (bx0 + col + m + 1) as f32, (by1 - m) as f32, 0.0, misturar(fundo, 0xffffff, 0.08), 1.0);
+        self.lista_rolavel(t, by0 + cab + m, by1 - m, bx0 + col + 2 * m, bx1 - m - self.px(8.0), None);
     }
 
     fn alvo_em(&self, x: i32, y: i32) -> Option<Alvo> {
@@ -619,11 +1215,14 @@ impl Menu {
     }
 
     fn caminho_de(&self, alvo: Alvo) -> Option<(String, String)> {
-        match alvo {
-            Alvo::Fixado(i) => self.fixados.get(i).map(|a| (a.nome.clone(), a.caminho.clone())),
-            Alvo::Lista(k) => self.resultados.get(k).map(|&i| (self.apps[i].nome.clone(), self.apps[i].caminho.clone())),
+        let a = match alvo {
+            Alvo::Fixado(i) => self.fixados.get(i),
+            Alvo::Recente(i) => self.recentes.get(i),
+            Alvo::Lista(k) => self.vis.get(k),
+            Alvo::Trilho(i) => return TRILHO.get(i).map(|t| (t.0.to_string(), t.1.to_string())),
             _ => None,
-        }
+        };
+        a.map(|a| (a.nome.clone(), a.caminho.clone()))
     }
 
     /// Um passo de animação; devolve true enquanto algo se mexe.
@@ -659,15 +1258,42 @@ impl Menu {
         }
         (falta, janela)
     }
+
+    /// Rola a lista até o item escolhido pelo teclado aparecer.
+    fn mostrar_sel(&mut self) {
+        let lh = self.lista_lh as f32;
+        let y = self.sel as f32 * lh;
+        let vis = (self.lista_alt as f32 - self.px(8.0) as f32).max(lh);
+        if y < self.rolagem_alvo {
+            self.rolagem_alvo = y;
+        } else if y + lh > self.rolagem_alvo + vis {
+            self.rolagem_alvo = y + lh - vis;
+        }
+    }
 }
 
-fn pesquisar_web(q: &str) {
-    let codificado: String = q.bytes().map(|b| match b {
+fn pesquisar_web(q: &str, motor: &str) {
+    let codificado: String = q.trim().bytes().map(|b| match b {
         b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
         b' ' => "+".into(),
         _ => format!("%{b:02X}"),
     }).collect();
-    abrir(&format!("https://www.google.com/search?q={codificado}"));
+    abrir(&format!("{}{codificado}", buscador(motor).1));
+}
+
+fn executar_energia(n: u8) {
+    let rodar = |prog: &str, args: &str| unsafe {
+        let p = w(prog);
+        let a = w(args);
+        ShellExecuteW(0, w("open").as_ptr(), p.as_ptr(), a.as_ptr(), std::ptr::null(), SW_HIDE);
+    };
+    match n {
+        1 => unsafe { windows_sys::Win32::System::Shutdown::LockWorkStation(); },
+        2 => rodar("rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0"),
+        3 => rodar("shutdown.exe", "/r /t 0"),
+        4 => rodar("shutdown.exe", "/s /t 0"),
+        _ => {}
+    }
 }
 
 fn energia(hwnd: HWND) {
@@ -678,36 +1304,53 @@ fn energia(hwnd: HWND) {
     if r != 0 {
         fechar();
     }
-    let rodar = |prog: &str, args: &str| unsafe {
-        let p = w(prog);
-        let a = w(args);
-        ShellExecuteW(0, w("open").as_ptr(), p.as_ptr(), a.as_ptr(), std::ptr::null(), SW_HIDE);
-    };
-    match r {
-        1 => unsafe { windows_sys::Win32::System::Shutdown::LockWorkStation(); },
-        2 => rodar("rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0"),
-        3 => rodar("shutdown.exe", "/r /t 0"),
-        4 => rodar("shutdown.exe", "/s /t 0"),
-        _ => {}
+    executar_energia(r as u8);
+}
+
+/// Guarda o app aberto pelo Iniciar na lista de recentes (só com a opção ligada).
+fn lembrar_recente(caminho: &str) {
+    if caminho.starts_with("orion:") || !com(|m| m.op.mostrar_recentes).unwrap_or(false) {
+        return;
     }
+    let c = caminho.to_string();
+    crate::com_app(|a| {
+        a.cfg.menu_recentes.retain(|r| !r.eq_ignore_ascii_case(&c));
+        a.cfg.menu_recentes.insert(0, c);
+        a.cfg.menu_recentes.truncate(12);
+        a.salvar_config();
+    });
 }
 
 fn abrir_item(hwnd: HWND, alvo: Alvo) {
-    let dados = com(|m| (m.caminho_de(alvo), m.busca.clone())).unwrap_or((None, String::new()));
+    let dados = com(|m| (m.caminho_de(alvo), m.busca.clone(), m.op.buscador.clone())).unwrap_or((None, String::new(), String::new()));
     match alvo {
         Alvo::Web => {
             fechar_animado(hwnd);
-            pesquisar_web(&dados.1);
+            pesquisar_web(&dados.1, &dados.2);
         }
         Alvo::Energia => energia(hwnd),
         Alvo::Usuario => {
             fechar_animado(hwnd);
             abrir("ms-settings:yourinfo");
         }
+        Alvo::Categoria(i) => {
+            com(|m| {
+                m.categoria = i;
+                m.filtrar();
+                m.desenhar();
+            });
+        }
         _ => {
             if let Some((_, caminho)) = dados.0 {
                 fechar_animado(hwnd);
-                abrir(&caminho);
+                if let Some(p) = caminho.strip_prefix("orion:config:") {
+                    crate::pedir_ao_orion(p);
+                } else if let Some(n) = caminho.strip_prefix("orion:energia:") {
+                    executar_energia(n.parse().unwrap_or(0));
+                } else {
+                    lembrar_recente(&caminho);
+                    abrir(&caminho);
+                }
             }
         }
     }
@@ -722,6 +1365,9 @@ fn salvar_fixados() {
 }
 
 fn fixar_na_barra(caminho: &str) {
+    if caminho.starts_with("orion:") {
+        return;
+    }
     crate::com_app(|a| {
         if !a.cfg.fixados.iter().any(|f| f.eq_ignore_ascii_case(caminho)) {
             a.cfg.fixados.push(caminho.to_string());
@@ -734,7 +1380,10 @@ fn fixar_na_barra(caminho: &str) {
 
 fn menu_contexto(hwnd: HWND, alvo: Alvo) {
     use crate::contexto::Item as I;
-    let Some((_nome, caminho)) = com(|m| m.caminho_de(alvo)).flatten() else { return };
+    let Some((nome, caminho)) = com(|m| m.caminho_de(alvo)).flatten() else { return };
+    if caminho.starts_with("orion:") || matches!(alvo, Alvo::Trilho(_)) {
+        return;
+    }
     let fixado = matches!(alvo, Alvo::Fixado(_)) || com(|m| m.fixados.iter().any(|f| f.caminho.eq_ignore_ascii_case(&caminho))).unwrap_or(false);
     let mut itens = vec![I::novo(4, "Abrir", "\u{E8A7}"), I::separador(),
                          I::novo(1, if fixado { "Desafixar do Iniciar" } else { "Fixar no Iniciar" }, if fixado { "\u{E77A}" } else { "\u{E718}" }),
@@ -742,7 +1391,10 @@ fn menu_contexto(hwnd: HWND, alvo: Alvo) {
     if let Alvo::Fixado(i) = alvo {
         itens.push(I::novo(5, "Mover para o começo", "\u{E70E}").perigoso_se(i == 0));
     }
-    if !caminho.starts_with("shell:") && !caminho.starts_with("ms-") {
+    if matches!(alvo, Alvo::Recente(_)) {
+        itens.push(I::novo(6, "Tirar dos recentes", "\u{E711}"));
+    }
+    if !caminho.starts_with("shell:") && !caminho.starts_with("ms-") && caminho.contains(":\\") {
         itens.push(I::separador());
         itens.push(I::novo(3, "Abrir o local do arquivo", "\u{E838}"));
     }
@@ -756,8 +1408,12 @@ fn menu_contexto(hwnd: HWND, alvo: Alvo) {
             com(|m| {
                 if fixado {
                     m.fixados.retain(|f| !f.caminho.eq_ignore_ascii_case(&caminho));
-                } else if let Some(a) = m.apps.iter().find(|a| a.caminho.eq_ignore_ascii_case(&caminho)) {
-                    m.fixados.push(a.clone());
+                } else {
+                    let a = m.apps.iter().find(|a| a.caminho.eq_ignore_ascii_case(&caminho)).cloned().unwrap_or_else(|| item(&nome, &caminho));
+                    m.fixados.push(a);
+                }
+                if m.op.formato == "kde" && m.busca.is_empty() {
+                    m.atualizar_vis();
                 }
             });
             salvar_fixados();
@@ -773,6 +1429,17 @@ fn menu_contexto(hwnd: HWND, alvo: Alvo) {
                 salvar_fixados();
                 com(|m| m.desenhar());
             }
+        }
+        6 => {
+            com(|m| m.recentes.retain(|f| !f.caminho.eq_ignore_ascii_case(&caminho)));
+            crate::com_app(|a| {
+                a.cfg.menu_recentes.retain(|r| !r.eq_ignore_ascii_case(&caminho));
+                a.salvar_config();
+            });
+            com(|m| {
+                m.atualizar_vis();
+                m.desenhar();
+            });
         }
         3 => {
             let arg = w(&format!("/select,\"{caminho}\""));
@@ -811,8 +1478,7 @@ fn animar(hwnd: HWND) {
 }
 
 fn parar_animacao(hwnd: HWND) {
-    let parou = com(|m| std::mem::replace(&mut m.animando, false)).unwrap_or(false);
-    let _ = parou;
+    com(|m| m.animando = false);
     tela::quadros_desligar(hwnd);
 }
 
@@ -822,6 +1488,80 @@ unsafe extern "system" fn proc_menu(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         Ok(r) => r,
         Err(_) => DefWindowProcW(hwnd, msg, wp, lp),
     }
+}
+
+/// Teclas da caixa de pesquisa (cursor, seleção, copiar/colar). Devolve true se cuidou da tecla.
+fn tecla_texto(m: &mut Menu, vk: u16) -> bool {
+    let ctrl = unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
+    let shift = unsafe { GetKeyState(VK_SHIFT as i32) } < 0;
+    let n = m.busca.chars().count();
+    match vk {
+        VK_LEFT | VK_RIGHT => {
+            let frente = vk == VK_RIGHT;
+            let para = if ctrl {
+                pular_palavra(&m.busca, m.cursor, frente)
+            } else if let (Some((a, b)), false) = (m.selecao(), shift) {
+                if frente { b } else { a } // sem Shift, com seleção: vai para a ponta dela
+            } else if frente {
+                (m.cursor + 1).min(n)
+            } else {
+                m.cursor.saturating_sub(1)
+            };
+            m.mover_cursor(para, shift);
+        }
+        VK_HOME => m.mover_cursor(0, shift),
+        VK_END => m.mover_cursor(n, shift),
+        0x41 if ctrl => {
+            // Ctrl+A
+            m.ancora = Some(0);
+            m.cursor = n;
+        }
+        0x43 if ctrl => {
+            // Ctrl+C: o selecionado (ou tudo, se nada estiver selecionado)
+            let s = m.texto_selecionado();
+            copiar_texto(if s.is_empty() { &m.busca } else { &s });
+        }
+        0x58 if ctrl => {
+            // Ctrl+X
+            let s = m.texto_selecionado();
+            if s.is_empty() {
+                copiar_texto(&m.busca);
+                m.busca.clear();
+                m.cursor = 0;
+            } else {
+                copiar_texto(&s);
+                m.apagar_selecao();
+            }
+            m.mudou_busca();
+        }
+        0x56 if ctrl => {
+            let s = colar_texto();
+            if !s.is_empty() {
+                m.inserir(&s);
+            }
+        }
+        VK_BACK => {
+            if !m.apagar_selecao() && m.cursor > 0 {
+                let de = if ctrl { pular_palavra(&m.busca, m.cursor, false) } else { m.cursor - 1 };
+                let (ba, bb) = (byte_de(&m.busca, de), byte_de(&m.busca, m.cursor));
+                m.busca.replace_range(ba..bb, "");
+                m.cursor = de;
+            }
+            m.mudou_busca();
+        }
+        VK_DELETE => {
+            if !m.apagar_selecao() && m.cursor < n {
+                let ate = if ctrl { pular_palavra(&m.busca, m.cursor, true) } else { m.cursor + 1 };
+                let (ba, bb) = (byte_de(&m.busca, m.cursor), byte_de(&m.busca, ate));
+                m.busca.replace_range(ba..bb, "");
+            }
+            m.mudou_busca();
+        }
+        _ => return false,
+    }
+    m.cursor_t = Instant::now();
+    m.desenhar();
+    true
 }
 
 unsafe fn proc_menu_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -853,9 +1593,8 @@ unsafe fn proc_menu_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             0
         }
         WM_TIMER if wp == 2 => {
-            if com(|m| !m.busca.is_empty()).unwrap_or(false) {
-                com(|m| m.desenhar());
-            }
+            // cursor piscando (só redesenha quando ele muda de estado)
+            com(|m| m.desenhar());
             0
         }
         WM_MOUSEMOVE => {
@@ -885,6 +1624,14 @@ unsafe fn proc_menu_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                     m.hover = n;
                     let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                     TrackMouseEvent(&mut t);
+                    // KDE: passar o mouse numa categoria já mostra ela
+                    if let Some(Alvo::Categoria(i)) = n {
+                        if m.categoria != i && m.busca.is_empty() {
+                            m.categoria = i;
+                            m.filtrar();
+                            m.desenhar();
+                        }
+                    }
                 }
             });
             animar(hwnd);
@@ -898,7 +1645,9 @@ unsafe fn proc_menu_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         WM_LBUTTONDOWN => {
             let (x, y) = xy();
             if let Some(a) = com(|m| m.alvo_em(x, y)).flatten() {
-                if matches!(a, Alvo::Fixado(_) | Alvo::Lista(_)) {
+                let arrastavel = matches!(a, Alvo::Fixado(_) | Alvo::Lista(_) | Alvo::Recente(_))
+                    && com(|m| m.caminho_de(a).map(|c| !c.1.starts_with("orion:")).unwrap_or(false)).unwrap_or(false);
+                if arrastavel {
                     com(|m| m.arrasto = Some((a, x, y, 0)));
                     SetCapture(hwnd);
                 }
@@ -947,9 +1696,7 @@ unsafe fn proc_menu_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             let c = char::from_u32(wp as u32).unwrap_or('\0');
             if !c.is_control() {
                 com(|m| {
-                    m.busca.push(c);
-                    m.filtrar();
-                    m.cursor_t = Instant::now();
+                    m.inserir(&c.to_string());
                     m.desenhar();
                 });
             }
@@ -957,6 +1704,9 @@ unsafe fn proc_menu_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         }
         WM_KEYDOWN => {
             let vk = wp as u16;
+            if com(|m| tecla_texto(m, vk)).unwrap_or(false) {
+                return 0;
+            }
             match vk {
                 VK_ESCAPE => {
                     let limpou = com(|m| {
@@ -964,6 +1714,8 @@ unsafe fn proc_menu_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                             false
                         } else {
                             m.busca.clear();
+                            m.cursor = 0;
+                            m.ancora = None;
                             m.filtrar();
                             m.desenhar();
                             true
@@ -973,41 +1725,27 @@ unsafe fn proc_menu_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                         fechar_animado(hwnd);
                     }
                 }
-                VK_BACK => {
+                VK_DOWN | VK_UP | VK_TAB => {
                     com(|m| {
-                        m.busca.pop();
-                        m.filtrar();
-                        m.cursor_t = Instant::now();
-                        m.desenhar();
-                    });
-                }
-                VK_DOWN | VK_UP => {
-                    com(|m| {
-                        let total = m.resultados.len() + if m.busca.is_empty() || !m.op.pesquisa_web { 0 } else { 1 };
-                        if total > 0 {
-                            m.sel = if vk == VK_DOWN { (m.sel + 1).min(total - 1) } else { m.sel.saturating_sub(1) };
-                            let lh = m.px(40.0) as f32;
-                            let y = m.sel as f32 * lh;
-                            let vis = m.px(360.0) as f32;
-                            if y < m.rolagem_alvo {
-                                m.rolagem_alvo = y;
-                            } else if y + lh > m.rolagem_alvo + vis {
-                                m.rolagem_alvo = y + lh - vis;
-                            }
+                        let total = m.total_lista();
+                        if total > 0 && m.teclado_na_lista() {
+                            let desce = vk == VK_DOWN || (vk == VK_TAB && GetKeyState(VK_SHIFT as i32) >= 0);
+                            m.sel = if desce { (m.sel + 1).min(total - 1) } else { m.sel.saturating_sub(1) };
+                            m.mostrar_sel();
                         }
                     });
                     animar(hwnd);
                 }
                 VK_RETURN => {
                     let alvo = com(|m| {
-                        if m.busca.is_empty() {
+                        if !m.teclado_na_lista() {
                             None
-                        } else if m.sel < m.resultados.len() {
+                        } else if m.sel < m.vis.len() {
                             Some(Alvo::Lista(m.sel))
-                        } else if !m.op.pesquisa_web {
-                            None
-                        } else {
+                        } else if m.tem_web() {
                             Some(Alvo::Web)
+                        } else {
+                            None
                         }
                     }).flatten();
                     if let Some(a) = alvo {

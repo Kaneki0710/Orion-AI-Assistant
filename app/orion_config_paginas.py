@@ -23,11 +23,10 @@ from orion_ui_widgets import (
     Botao,
     CARTAO,
     CAMPO,
-    CARTAO_HOVER,
     CONTROLE,
     CONTROLE_BORDA,
     Campo,
-    Cartao,
+    Escolhas,
     Deslizador,
     FUNDO,
     GradeTemas,
@@ -39,8 +38,10 @@ from orion_ui_widgets import (
     TEXTO2,
     TEXTO3,
     UI,
+    aplicar_paleta,
     confirmar,
     icone_plugin,
+    orb_imagem,
     ret_arredondado,
 )
 
@@ -53,8 +54,50 @@ VOZES = [
 VISUAIS = [("galaxia", "Galáxia (completo)"), ("leve", "Leve (orb otimizado)")]
 
 
+ICONES_PERSONALIDADE = {"padrao": "estrela", "jarvis": "robo", "serio": "serio", "engracado": "engracado",
+                        "direto": "raio", "amigavel": "coracao"}
+
+
 class PaginasConfig:
     """Métodos das páginas; usados pela janela Configuracoes (orion_config_ui)."""
+
+    # ícone e subtítulo do cartão de cada seção (pelo título)
+    SECOES = {
+        "Perfil": ("pessoa", "Como o assistente chama você e de onde você é."),
+        "Personalidade": ("rosto", "Escolha como o assistente deve se comunicar."),
+        "Inicialização": ("energia", "Quando o assistente abre e quando ele escuta."),
+        "Recursos e integrações": ("integracoes", "Atalhos para os recursos extras do assistente."),
+        "Fala": ("voz", "Voz neural, velocidade e teste."),
+        "Efeitos sonoros": ("som", "Sons ao aparecer e ao ser dispensado."),
+        "Conversa": ("conversa", "Como ele continua ouvindo depois de responder."),
+        "Microfone": ("mic", "Palavra de ativação e sensibilidade."),
+        "Tema": ("aparencia", "A cor do tema vale para o orb e para todas as janelas do assistente."),
+        "Visual": ("olho", "Galáxia completa ou orb leve."),
+        "Orb": ("tamanho", "Tamanho do orb na tela."),
+        "Área de trabalho": ("monitor", "O orb grande no centro da tela vazia."),
+        "Legenda": ("legenda", "O que você falou e a resposta, embaixo do orb."),
+        "Pastas autorizadas": ("pasta", "Onde o assistente pode procurar, abrir e editar arquivos."),
+        "Alertas": ("sino", "Avisos automáticos e notificações do Windows."),
+        "Reconhecimento do locutor": ("rosto", "Responder só à sua voz."),
+        "E-mail": ("email", "Leitura de e-mails (somente leitura)."),
+        "OBS Studio": ("camera", "Gravar, salvar replay e trocar de cena por voz."),
+        "WhatsApp": ("zap", "Contatos para mandar mensagens por voz."),
+        "Geral": ("barra", "Ligar a barra e escolher um estilo pronto."),
+        "Estilo Dock": ("aparencia", "Opções do dock e da barra de cima."),
+        "Layout": ("tamanho", "Posição, tamanho e formato da barra."),
+        "Cores": ("aparencia", "Destaque, fundo, opacidade e fonte."),
+        "Monitores": ("monitor", "Em quais telas a barra aparece."),
+        "Animações e orb": ("velocidade", "Movimento e o orb na barra."),
+        "Itens exibidos": ("olho", "O que aparece na barra."),
+        "Menu Iniciar": ("windows", "O Iniciar do assistente."),
+        "Relógio": ("relogio", "Formato da hora e da data."),
+        "Comportamento": ("mao", "Tela cheia, cliques e roda do mouse."),
+        "Provedores de IA": ("chaves", "Chaves grátis dos serviços que entendem e respondem."),
+        "Plugins de fora da loja": ("plugins", "Instalar um plugin a partir de um arquivo."),
+        "Código aberto": ("info", "O projeto no GitHub."),
+        "Diagnóstico": ("log", "Registro de atividade e pasta de instalação."),
+        "Comandos de voz": ("mic", "Alguns exemplos do que dá para pedir."),
+    }
 
     # ---------- páginas ----------
     def pagina_geral(self):
@@ -65,11 +108,31 @@ class PaginasConfig:
                    lambda p: Campo(p, config.NOME_ASSISTENTE, self._mudar_nome, self.acento).pack())
         self.linha("pasta", "Cidade", "Usada para previsão do tempo e alertas de chuva.",
                    lambda p: Campo(p, config.CIDADE, lambda v: self.salvar(CIDADE=v), self.acento).pack())
+        import orion_extras as X
+        self.secao("Personalidade")
+        self.linha("robo", "Estilo de resposta", "Também muda por voz, por exemplo: \"fica no modo Jarvis\".",
+                   lambda p: Escolhas(p, [(n, k, ICONES_PERSONALIDADE.get(k, "estrela"))
+                                          for k, (n, _) in X.PERSONALIDADES.items()],
+                                      getattr(config, "PERSONALIDADE", "padrao"),
+                                      lambda v: self.salvar(PERSONALIDADE=v), self.acento, bloco=True).pack(fill="x"),
+                   cheio=True)
         self.secao("Inicialização")
         self.linha("windows", "Iniciar com o Windows", "Abre o assistente automaticamente ao entrar no Windows.",
                    lambda p: Alternador(p, iniciar_com_windows_ativo(), self._alternar_inicio, self.acento).pack())
         self.linha("pausa", "Pausar escuta", "Desativa o microfone, inclusive a palavra de ativação, até ser retomada.",
                    lambda p: Alternador(p, self.E.pausado, self._pausar, self.acento).pack())
+        self.secao("Recursos e integrações", largo=True)
+        atalhos = [("Alertas e clima", ("integracoes", "Alertas automáticos"), "nuvem"),
+                   ("Notificações do Windows", ("integracoes", "Ler notificações em voz alta"), "sino"),
+                   ("WhatsApp", ("integracoes", "Contatos salvos"), "zap"),
+                   ("Leitura de e-mails", ("integracoes", "Endereço"), "email"),
+                   ("OBS e captura", ("integracoes", "Senha do WebSocket"), "camera"),
+                   ("Só a minha voz", ("integracoes", "Responder apenas à minha voz"), "rosto"),
+                   ("Arquivos e pastas", ("pastas", ""), "pasta"),
+                   ("Barra de tarefas", ("barra", ""), "barra"),
+                   ("Plugins e temas", ("plugins", ""), "plugins")]
+        self.linha("", None, None, lambda p: Escolhas(p, atalhos, None, lambda v: self._ir(*v), self.acento,
+                                                      colunas=3, minimo=170).pack(fill="x"), cheio=True)
 
     def pagina_voz(self):
         self.secao("Fala")
@@ -124,31 +187,27 @@ class PaginasConfig:
                    "Aumente se a sua voz não for detectada; diminua se ruídos ativarem o assistente.", sens)
 
     def pagina_aparencia(self):
-        self.secao("Tema")
-        cartao = Cartao(self.conteudo)
-        cartao.pack(fill="x", padx=(10, 0), pady=2)
-        grade = tk.Frame(cartao.dentro, bg=CARTAO)
-        grade.pack(padx=16, pady=16, anchor="w")
-        for k, (chave, T) in enumerate(orion_tema.TEMAS.items()):
-            sel = chave == config.TEMA
-            caixa = tk.Frame(grade, bg=T["acento"] if sel else BORDA, padx=2, pady=2, cursor="hand2")
-            caixa.grid(row=0, column=k, padx=6)
-            miolo = tk.Frame(caixa, bg=CARTAO_HOVER)
-            miolo.pack()
-            cv = tk.Canvas(miolo, width=96, height=84, bg=CARTAO_HOVER, highlightthickness=0)
-            cv.pack(padx=8, pady=(8, 2))
-            self._desenhar_mini(cv, 48, 42, 38, chave)
-            nome = tk.Label(miolo, text=T["nome"], bg=CARTAO_HOVER, fg=TEXTO, font=UI.fonte(9))
-            nome.pack(pady=(0, 8))
-            for w in (caixa, miolo, cv, nome):
-                w.bind("<Button-1>", lambda e, ch=chave: self._mudar_tema(ch))
+        self.secao("Tema", largo=True)
 
+        def temas(p):
+            ops = []
+            for chave, T in orion_tema.TEMAS.items():
+                try:
+                    img = orb_imagem(T, 32)
+                except Exception:
+                    img = None
+                ops.append((T["nome"], chave, img))
+            Escolhas(p, ops, config.TEMA, self._mudar_tema, self.acento, bloco=True, alt=112,
+                     minimo=120).pack(fill="x")
+        self.linha("aparencia", "Cor do assistente", "Muda o orb e a cor de destaque desta tela e das outras janelas.",
+                   temas, cheio=True)
         self.secao("Visual")
         self.linha("olho", "Estilo",
                    "Galáxia: animação completa, reage à voz. "
                    "Leve: orb minimalista, com menor uso de processamento.",
-                   lambda p: Lista(p, VISUAIS, "galaxia" if config.VISUAL == "galaxia" else "leve",
-                                   self._mudar_visual).pack())
+                   lambda p: Escolhas(p, [("Galáxia", "galaxia", "galaxia"), ("Leve", "leve", "leve")],
+                                      "galaxia" if config.VISUAL == "galaxia" else "leve",
+                                      self._mudar_visual, self.acento).pack())
         self.secao("Orb")
         self.linha("tamanho", "Tamanho", None,
                    lambda p: self.escala(p, [("Pequeno", 0.8), ("Médio", 1.0), ("Grande", 1.3)],
@@ -171,7 +230,7 @@ class PaginasConfig:
                    lambda p: Botao(p, "Pré-visualizar", self._previa).pack())
 
     def pagina_pastas(self):
-        self.secao("Pastas autorizadas")
+        self.secao("Pastas autorizadas", largo=True)
         fixas = {k.lower() for k in config.PASTAS}
         extras = J.carregar_json(J.ARQ_PASTAS, {})
         for apelido, caminho in J._raizes().items():
@@ -181,20 +240,14 @@ class PaginasConfig:
                 else:
                     Botao(p, "Remover", lambda: self._remover_pasta(a)).pack()
             self.linha("pasta", apelido.capitalize(), str(caminho), ctrl)
-        if not extras:
-            tk.Label(self.conteudo, text="As pastas padrão são definidas em config.py. As pastas adicionadas aqui podem ser removidas a qualquer momento.",
-                     bg=FUNDO, fg=TEXTO3, font=UI.fonte(9), anchor="w").pack(fill="x", padx=12, pady=(6, 0))
-        rodape = tk.Frame(self.conteudo, bg=FUNDO)
-        rodape.pack(fill="x", padx=10, pady=14)
-        Botao(rodape, "Adicionar pasta", self._adicionar_pasta, acento=self.acento).pack(side="left")
+        self.linha("pasta", "Liberar outra pasta", "As pastas padrão são definidas em config.py. As pastas adicionadas "
+                   "aqui podem ser removidas a qualquer momento." if not extras else
+                   "O assistente pede confirmação antes de liberar.",
+                   lambda p: Botao(p, "Adicionar pasta", self._adicionar_pasta, acento=self.acento,
+                                   icone="\ue710").pack())
 
     def pagina_integracoes(self):
         import orion_extras as X
-        self.secao("Personalidade")
-        self.linha("robo", "Estilo de resposta", "Tom das respostas. Também pode ser alterado por voz, por exemplo: \"fica no modo Jarvis\".",
-                   lambda p: Lista(p, [(k, n) for k, (n, _) in X.PERSONALIDADES.items()],
-                                   getattr(config, "PERSONALIDADE", "padrao"),
-                                   lambda v: self.salvar(PERSONALIDADE=v)).pack())
         self.secao("Alertas")
         self.linha("sino", "Alertas automáticos", "Previsão de chuva (requer cidade), disco quase cheio, memória alta e "
                    "atualizações. Silenciados das 23h às 7h.",
@@ -422,12 +475,21 @@ class PaginasConfig:
             BARRA.aplicar_preset(nome)
             self.salvo("Estilo aplicado")
             self.mostrar("barra")
-        self.linha("aparencia", "Predefinição", "Aplica um conjunto de opções como ponto de partida.",
-                   lambda p: [Botao(p, rot, lambda n=n: preset(n), acento=self.acento if b.get("estilo") == n and
-                                    (n != "classico" or b.get("mostrar_rotulos")) and
-                                    (n == "classico" or not b.get("mostrar_rotulos")) else None).pack(side="left", padx=3)
+        def ativo(n):
+            fmt = b.get("menu_formato", "win11")
+            if n in ("gnome", "kde"):
+                return fmt == n
+            if n == "minimal":
+                return fmt == "pesquisa" and b.get("estilo") != "dock"
+            if fmt in ("gnome", "kde") or (fmt == "pesquisa" and b.get("estilo") != "dock"):
+                return False
+            if n == "classico":
+                return b.get("estilo") == "win10" and b.get("mostrar_rotulos")
+            return b.get("estilo") == n and not b.get("mostrar_rotulos")
+        self.linha("aparencia", "Predefinição", "Aplica um conjunto de opções como ponto de partida (barra e menu Iniciar).",
+                   lambda p: [Botao(p, rot, lambda n=n: preset(n), acento=self.acento if ativo(n) else None).pack(side="left", padx=3)
                               for n, rot in (("win10", "Win 10"), ("win11", "Win 11"), ("classico", "Clássico"),
-                                             ("dock", "Dock"))])
+                                             ("dock", "Dock"), ("gnome", "GNOME"), ("kde", "KDE"), ("minimal", "Minimal"))])
         if b.get("estilo") == "dock" or getattr(self, "_coleta", None) is not None:
             self._secao_mac(b)
         self.secao("Layout")
@@ -538,6 +600,12 @@ class PaginasConfig:
         self.linha("teclado", "Abrir com a tecla Windows", "Atalhos como Win+E e Win+D continuam funcionando.",
                    lambda p: Alternador(p, b["menu_tecla_windows"], lambda v: self._barra(menu_tecla_windows=v),
                                         self.acento).pack())
+        self.linha("windows", "Formato do menu", "Windows 11: fixados e lista. Windows 10: lista de apps e blocos. "
+                   "Só pesquisa: uma barra no meio da tela, estilo Spotlight. GNOME: grade de apps em tela cheia. "
+                   "KDE: categorias à esquerda.",
+                   lambda p: Lista(p, [("win11", "Windows 11"), ("win10", "Windows 10"), ("pesquisa", "Só pesquisa"),
+                                       ("gnome", "GNOME (tela cheia)"), ("kde", "KDE (categorias)")],
+                                   b.get("menu_formato", "win11"), lambda v: self._barra(menu_formato=v)).pack())
         self.linha("tamanho", "Posição", None, lambda p: Lista(p, [("barra", "Acima do botão"), ("centro", "Centralizado")],
                                                                 b["menu_posicao"], lambda v: self._barra(menu_posicao=v)).pack())
         self.linha("tamanho", "Tamanho do menu", None, self._tamanho_menu)
@@ -549,6 +617,18 @@ class PaginasConfig:
                                         self.acento).pack())
         self.linha("conversa", "Sugerir pesquisa na web", "Exibe a opção ao final dos resultados da pesquisa.",
                    lambda p: Alternador(p, b["menu_pesquisa_web"], lambda v: self._barra(menu_pesquisa_web=v),
+                                        self.acento).pack())
+        self.linha("conversa", "Buscador da pesquisa na web", "Onde a pesquisa abre quando você escolhe \"Pesquisar no...\".",
+                   lambda p: Lista(p, [("google", "Google"), ("bing", "Bing"), ("duckduckgo", "DuckDuckGo"),
+                                       ("brave", "Brave"), ("ecosia", "Ecosia"), ("youtube", "YouTube")],
+                                   b.get("menu_buscador", "google"), lambda v: self._barra(menu_buscador=v)).pack())
+        self.linha("windows", "Achar configurações na pesquisa", "Mostra configurações do Windows (Wi-Fi, som, tela...) "
+                   "e do Orion nos resultados.",
+                   lambda p: Alternador(p, b.get("menu_pesquisa_config", True),
+                                        lambda v: self._barra(menu_pesquisa_config=v), self.acento).pack())
+        self.linha("pasta", "Mostrar apps recentes", "Os últimos apps abertos pelo menu Iniciar. Desligado, nada é guardado.",
+                   lambda p: Alternador(p, b.get("menu_mostrar_recentes", False),
+                                        lambda v: self._barra(menu_mostrar_recentes=v, **({} if v else {"menu_recentes": []})),
                                         self.acento).pack())
         self.linha("tamanho", "Cantos do menu", None,
                    lambda p: self.escala(p, [("Retos", 0), ("Suaves", 10), ("Redondos", 20)], b["menu_cantos"],
@@ -614,7 +694,7 @@ class PaginasConfig:
         self.salvo("Não foi possível reiniciar por aqui. Use o ícone do Orion na bandeja.")
 
     def pagina_chaves(self):
-        self.secao("Provedores de IA")
+        self.secao("Provedores de IA", largo=True)
         for arquivo, titulo, link, desc in (
                 ("chave.txt", "Groq", "https://console.groq.com/keys", "Provedor principal. Também transcreve a sua voz."),
                 ("chave_gemini.txt", "Google Gemini", "https://aistudio.google.com/apikey",
@@ -669,8 +749,7 @@ class PaginasConfig:
             self._em_fundo(PL.atualizar_catalogo, baixou)
 
         # abas e busca na mesma linha (a busca vale nas duas abas)
-        topo = tk.Frame(self.conteudo, bg=FUNDO)
-        topo.pack(fill="x", padx=(10, 0), pady=(14, 0))
+        topo = self.bloco(tk.Frame(self.conteudo, bg=FUNDO))
 
         def trocar(v):
             if v != getattr(self, "_aba_plugins", "instalados"):
@@ -708,9 +787,8 @@ class PaginasConfig:
 
         itens = PL.loja()
         mostrar = [p for p in itens if p["instalado"]] if aba == "instalados" else itens
-        self.secao("Plugins instalados" if aba == "instalados" else "Loja de plugins")
-        lista = tk.Frame(self.conteudo, bg=FUNDO)          # a lista ou o aviso de "nada aqui", no mesmo lugar
-        lista.pack(fill="x")
+        self.titulo_secao("Plugins instalados" if aba == "instalados" else "Loja de plugins")
+        lista = self.bloco(tk.Frame(self.conteudo, bg=FUNDO))   # a lista ou o aviso de "nada aqui", no mesmo lugar
         painel = PainelPlugins(lista, self.acento, self._detalhes_plugin)
         for p in mostrar:
             painel.adicionar(p, lambda par, pl=p: self._controles_plugin(par, pl))
@@ -721,23 +799,22 @@ class PaginasConfig:
             n = painel.filtrar(var.get()) if mostrar else 0
             if n:
                 vazio.pack_forget()
-                painel.pack(fill="x", padx=(10, 0))
+                painel.pack(fill="x")
             else:
                 painel.pack_forget()          # sem o cartão vazio (virava uma faixa fininha)
                 vazio.configure(text="Nenhum plugin encontrado." if mostrar else
                                 ("Buscando plugins…" if getattr(self, "_loja_baixando", False) else
                                  "Nenhum plugin aqui ainda." if aba == "instalados" else "A loja está vazia."))
-                vazio.pack(fill="x", padx=(14, 0), pady=(4, 0))
+                vazio.pack(fill="x", padx=4, pady=(4, 0))
         var.trace_add("write", filtrar)
         filtrar()
 
         if aba == "instalados":
             temas = PL.temas_barra()
             if temas:
-                self.secao("Temas da barra")
-                GradeTemas(self.conteudo, [t for _, t in temas], self.acento, self._aplicar_tema).pack(
-                    fill="x", padx=(10, 0))
-            self.secao("Plugins de fora da loja")
+                self.titulo_secao("Temas da barra")
+                self.bloco(GradeTemas(self.conteudo, [t for _, t in temas], self.acento, self._aplicar_tema))
+            self.secao("Plugins de fora da loja", largo=True)
             self.linha("pasta", "Instalar plugin de um arquivo",
                        "Um .zip com o plugin.json dentro. Plugins que não vêm da loja do Orion não são verificados.",
                        lambda par: (Botao(par, "Escolher arquivo", self._instalar_arquivo).pack(side="left", padx=(0, 8)),
@@ -749,7 +826,8 @@ class PaginasConfig:
         import orion_barra as BARRA
         import orion_plugins as PL
         b = BARRA.ler()
-        self.secao(f"Configurações de {p.get('nome', p['id'])}")
+        self.secao(f"Configurações de {p.get('nome', p['id'])}", icone=icone_plugin(p),
+                   sub=p.get("descricao", ""), largo=True)
         if p.get("precisa_estilo") and b.get("estilo") != p["precisa_estilo"]:
             self.linha("aparencia", "Estas opções valem no estilo Dock",
                        "A barra não está no estilo Dock agora. Ligue para ver as mudanças.",
@@ -961,19 +1039,19 @@ class PaginasConfig:
         self.salvo(msg)
 
     def pagina_sobre(self):
-        cartao = Cartao(self.conteudo)
-        cartao.pack(fill="x", padx=(10, 0), pady=(6, 2))
-        d = cartao.dentro
-        cv = tk.Canvas(d, width=120, height=120, bg=CARTAO, highlightthickness=0)
-        cv.pack(side="left", padx=20, pady=20)
-        self._desenhar_mini(cv, 60, 60, 54)
-        t = tk.Frame(d, bg=CARTAO)
-        t.pack(side="left", fill="x", padx=6)
-        tk.Label(t, text=config.NOME_ASSISTENTE, bg=CARTAO, fg=TEXTO, font=UI.titulo(24),
-                 anchor="w").pack(fill="x")
-        tk.Label(t, text=config.SIGNIFICADO_NOME, bg=CARTAO, fg=TEXTO2, font=UI.fonte(10), anchor="w").pack(fill="x")
-        tk.Label(t, text=f"Versão {J.CAMINHOS.VERSAO}", bg=CARTAO, fg=TEXTO3, font=UI.fonte(9),
-                 anchor="w").pack(fill="x", pady=(6, 0))
+        cv = self.bloco(tk.Canvas(self.conteudo, height=150, bg=FUNDO, highlightthickness=0))
+
+        def desenhar(_=None):
+            W = cv.winfo_width()
+            cv.delete("all")
+            ret_arredondado(cv, 0, 0, W - 1, 149, 12, fill=CARTAO, outline=BORDA)
+            cv.create_image(85, 75, image=orb_imagem(self._tema(), 54))
+            cv.create_text(162, 46, text=config.NOME_ASSISTENTE.upper(), anchor="w", fill=TEXTO, font=UI.titulo(24))
+            cv.create_text(163, 82, text=config.SIGNIFICADO_NOME, anchor="w", fill=TEXTO2, font=UI.fonte(10),
+                           width=max(200, W - 190))
+            cv.create_text(163, 110, text=f"Versão {J.CAMINHOS.VERSAO}", anchor="w", fill=self.acento,
+                           font=UI.fonte(9, "bold"))
+        cv.bind("<Configure>", desenhar)
 
         self.secao("Código aberto")
         self.linha("windows", "Repositório no GitHub", J.CAMINHOS.REPOSITORIO.replace("https://", ""),
@@ -983,23 +1061,15 @@ class PaginasConfig:
                    lambda p: Botao(p, "Abrir registro", lambda: os.startfile(str(J.ARQ_LOG))).pack())
         self.linha("pasta", "Pasta de instalação", str(J.RAIZ),
                    lambda p: Botao(p, "Abrir pasta", lambda: os.startfile(str(J.RAIZ))).pack())
-        self.secao("Comandos de voz")
-        dicas = [
-            ("Hey Orion, abre o Discord", "Abre ou traz o app para a frente"),
-            ("Dispensado", "Oculta o orb (configurável em Escuta e ativação)"),
-            ("Hey Orion, minimiza o YouTube", "Controla janelas"),
-            ("Hey Orion, lembra que…", "Salva uma informação na memória"),
-            ("Hey Orion, libera a pasta Imagens", "Autoriza uma pasta, com confirmação"),
-            ("Hey Orion, desliga", "Encerra o assistente"),
-        ]
-        cartao = Cartao(self.conteudo)
-        cartao.pack(fill="x", padx=(10, 0), pady=2)
-        for frase, o_que in dicas:
-            ln = tk.Frame(cartao.dentro, bg=CARTAO)
-            ln.pack(fill="x", padx=20, pady=7)
-            tk.Label(ln, text=frase, bg=CARTAO, fg=TEXTO, font=UI.fonte(10), anchor="w").pack(side="left")
-            tk.Label(ln, text=o_que, bg=CARTAO, fg=TEXTO3, font=UI.fonte(9), anchor="e").pack(side="right")
-        tk.Frame(cartao.dentro, bg=CARTAO, height=8).pack()
+        self.secao("Comandos de voz", largo=True)
+        for frase, o_que in (
+                ("Hey Orion, abre o Discord", "Abre ou traz o app para a frente"),
+                ("Dispensado", "Oculta o orb (configurável em Escuta e ativação)"),
+                ("Hey Orion, minimiza o YouTube", "Controla janelas"),
+                ("Hey Orion, lembra que…", "Salva uma informação na memória"),
+                ("Hey Orion, libera a pasta Imagens", "Autoriza uma pasta, com confirmação"),
+                ("Hey Orion, desliga", "Encerra o assistente")):
+            self.linha("mic", frase, o_que, lambda p: None)
 
     # ---------- ações ----------
     def _mudar_nome(self, v):
@@ -1034,12 +1104,41 @@ class PaginasConfig:
         threading.Thread(target=J.falar, args=(f"Olá, {nome}. Esta é a minha voz agora.",), daemon=True).start()
 
     def _mudar_tema(self, chave):
+        if chave == config.TEMA:
+            return
         self.salvar(TEMA=chave)
-        self.acento = self._cor_acento()
         self.app.reconstruir()
-        self._desenhar_mini(self.mini, 22, 22, 20)
-        self.mostrar("aparencia")
+        aplicar_paleta(self._cor_acento())       # as cores de todas as janelas seguem o tema novo
+        self.recriar("aparencia").salvo("Tema aplicado")
         self._previa()
+
+    def _restaurar_padroes(self):
+        """Volta as opções desta tela ao padrão do config.py (nome, cidade e chaves ficam)."""
+        import json
+        if not confirmar(self.top, "Restaurar os padrões?",
+                         "Voz, escuta, aparência, alertas e personalidade voltam ao padrão. Seu nome, o nome do "
+                         "assistente, a cidade, as chaves e a barra de tarefas não mudam.",
+                         acento=self.acento, sim="Restaurar"):
+            return
+        manter = {"SEU_NOME", "NOME_ASSISTENTE", "CIDADE", "CONFIGURADO", "BARRA_ATIVA"}
+        try:
+            fonte = Path(config.__file__).read_text(encoding="utf-8")
+            padroes = {}
+            exec(fonte.split("#  Configurações feitas pela janela")[0], padroes)
+            arq = config.ARQ_PERSONALIZADAS
+            dados = json.loads(arq.read_text(encoding="utf-8")) if arq.exists() else {}
+            for k in list(dados):
+                if k not in manter and k in padroes:
+                    del dados[k]
+                    setattr(config, k, padroes[k])
+            arq.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as e:
+            J.log(f"erro ao restaurar padrões: {e!r}")
+            self.salvo("Não consegui restaurar")
+            return
+        self.app.reconstruir()
+        aplicar_paleta(self._cor_acento())
+        self.recriar().salvo("Padrões restaurados")
 
     def _mudar_visual(self, escolha):
         self.salvar(VISUAL=escolha)

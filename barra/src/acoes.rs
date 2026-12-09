@@ -141,9 +141,23 @@ pub(crate) fn redesenhar_barra() {
 }
 
 pub(crate) fn abrir_menu_iniciar() {
+    if topo() {
+        // barra de cima do estilo Dock: quem abre a pesquisa é o dock (assim ele aparece junto)
+        let h = unsafe { FindWindowW(w(CLASSE).as_ptr(), std::ptr::null()) };
+        if h != 0 {
+            unsafe { PostMessageW(h, WM_ABRIR_MENU, 0, 0) };
+            return;
+        }
+    }
     let dados = com_app(|a| {
         if !a.cfg.menu_ativo {
             return None;
+        }
+        // dock escondido: aparece junto com a pesquisa e some de novo quando ela fechar
+        if a.dock() && a.cfg.dock_ocultar && !menu::aberto() {
+            a.dock_mostrar = true;
+            a.pedir_animacao();
+            unsafe { SetTimer(a.hwnd, T_OCULTAR, 800, None) };
         }
         let r = a.rect_tela();
         let x = a.botoes.iter().find(|b| b.alvo == Alvo::Iniciar).map(|b| r.left + b.rc.left).unwrap_or(r.left);
@@ -520,7 +534,13 @@ pub(crate) fn clique_direito(hwnd: HWND, alvo: Option<Alvo>) {
             let mut v = vec![
                 I::sub("Estilo", "\u{E771}", vec![I::marca(30, "Windows 10", c.estilo == "win10" && !c.mostrar_rotulos),
                        I::marca(31, "Windows 11", c.estilo == "win11"), I::marca(32, "Clássico (com nomes)", c.estilo == "win10" && c.mostrar_rotulos),
-                       I::marca(37, "Dock (com barra em cima)", c.estilo == "dock")]),
+                       I::marca(37, "Dock (com barra em cima)", c.estilo == "dock"), I::separador(),
+                       I::marca(38, "GNOME", c.menu_formato == "gnome" && c.posicao == "cima"),
+                       I::marca(39, "KDE Plasma", c.menu_formato == "kde" && c.flutuante),
+                       I::marca(47, "Minimal (só pesquisa)", c.menu_formato == "pesquisa" && c.estilo != "dock")]),
+                I::sub("Menu Iniciar", "\u{E8FC}", vec![I::marca(70, "Windows 11", c.menu_formato == "win11" || c.menu_formato.is_empty()),
+                       I::marca(71, "Windows 10 (lista e blocos)", c.menu_formato == "win10"), I::marca(72, "Só pesquisa", c.menu_formato == "pesquisa"),
+                       I::marca(73, "GNOME (tela cheia)", c.menu_formato == "gnome"), I::marca(74, "KDE (categorias)", c.menu_formato == "kde")]),
                 I::sub("Posição", "\u{E8A0}", vec![I::marca(33, "Embaixo", c.posicao != "cima"), I::marca(34, "Em cima", c.posicao == "cima")]),
                 I::sub("Ícones", "\u{E8A9}", vec![I::marca(35, "Na esquerda", c.alinhamento != "centro"), I::marca(36, "No centro", c.alinhamento == "centro")]),
                 I::sub("Aparência", "\u{E790}", vec![
@@ -557,8 +577,12 @@ pub(crate) fn clique_direito(hwnd: HWND, alvo: Option<Alvo>) {
                     }
                     unsafe { DestroyWindow(hwnd); }
                 }
-                30 | 31 | 32 | 37 => {
-                    let nome = match r { 31 => "win11", 32 => "classico", 37 => "dock", _ => "win10" };
+                70..=74 => {
+                    let f = ["win11", "win10", "pesquisa", "gnome", "kde"][r - 70];
+                    com_app(|a| a.mudar(|c| c.menu_formato = f.into()));
+                }
+                30 | 31 | 32 | 37 | 38 | 39 | 47 => {
+                    let nome = match r { 31 => "win11", 32 => "classico", 37 => "dock", 38 => "gnome", 39 => "kde", 47 => "minimal", _ => "win10" };
                     com_app(|a| { a.usar_preset(nome); a.salvar_config(); a.recarregar_memoria(); a.aplicar_config(); });
                 }
                 33 => { com_app(|a| a.mudar(|c| c.posicao = "baixo".into())); }

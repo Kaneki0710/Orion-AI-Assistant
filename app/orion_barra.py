@@ -27,24 +27,45 @@ PRESETS = {
     "win10": {
         "estilo": "win10", "alinhamento": "esquerda", "altura": 40, "mostrar_rotulos": False, "cantos": 0,
         "tamanho_icone": 24, "cor_fundo": "#101010", "cor_botao_hover": "#2b2b2b", "cor_botao_ativo": "#333333",
-        "mostrar_data": True, "menu_posicao": "barra",
+        "mostrar_data": True, "menu_posicao": "barra", "menu_formato": "win11", "posicao": "baixo", "flutuante": False,
     },
     "win11": {
         "estilo": "win11", "alinhamento": "centro", "altura": 48, "mostrar_rotulos": False, "cantos": 4,
         "tamanho_icone": 24, "cor_fundo": "#1c1c1c", "cor_botao_hover": "#2d2d2d", "cor_botao_ativo": "#2d2d2d",
-        "mostrar_data": True, "menu_posicao": "centro",
+        "mostrar_data": True, "menu_posicao": "centro", "menu_formato": "win11", "posicao": "baixo", "flutuante": False,
     },
     "classico": {
         "estilo": "win10", "alinhamento": "esquerda", "altura": 40, "mostrar_rotulos": True, "cantos": 0,
         "tamanho_icone": 20, "cor_fundo": "#101010", "cor_botao_hover": "#2b2b2b", "cor_botao_ativo": "#383838",
-        "mostrar_data": True, "menu_posicao": "barra",
+        "mostrar_data": True, "menu_posicao": "barra", "menu_formato": "win10", "menu_cantos": 0, "posicao": "baixo",
+        "flutuante": False,
     },
     # dock embaixo (com ampliação) + barra em cima; o mesmo que o preset "dock" da barra (main.rs)
     "dock": {
         "estilo": "dock", "alinhamento": "centro", "altura": 58, "mostrar_rotulos": False, "cantos": 8,
         "tamanho_icone": 40, "cor_fundo": "#1e1f26", "cor_botao_hover": "#2e2f38", "cor_botao_ativo": "#2e2f38",
         "mostrar_data": True, "menu_posicao": "centro", "cantos_barra": 18, "margem": 6, "opacidade": 210,
-        "indicador": "ponto", "linha_topo": True, "mac_ampliar": True,
+        "indicador": "ponto", "linha_topo": True, "mac_ampliar": True, "menu_formato": "pesquisa",
+    },
+    # GNOME: barra fininha em cima, Iniciar em tela cheia (igual ao preset "gnome" da barra, config.rs)
+    "gnome": {
+        "estilo": "win11", "posicao": "cima", "alinhamento": "centro", "altura": 32, "mostrar_rotulos": False,
+        "cantos": 6, "tamanho_icone": 20, "flutuante": False, "cor_fundo": "#000000", "cor_botao_hover": "#2a2a2a",
+        "cor_botao_ativo": "#333333", "indicador": "ponto", "menu_formato": "gnome", "menu_posicao": "centro", "menu_cantos": 12,
+    },
+    # KDE Plasma: painel flutuante embaixo, Iniciar com categorias
+    "kde": {
+        "estilo": "win10", "posicao": "baixo", "alinhamento": "esquerda", "altura": 44, "mostrar_rotulos": False,
+        "cantos": 6, "tamanho_icone": 24, "flutuante": True, "margem": 6, "cantos_barra": 10, "cor_fundo": "#1b1e24",
+        "cor_botao_hover": "#2c313a", "cor_botao_ativo": "#323844", "indicador": "linha", "menu_formato": "kde",
+        "menu_posicao": "barra", "menu_cantos": 8, "menu_largura": 640, "menu_altura": 560,
+    },
+    # Minimal: barra centralizada e flutuante; o Iniciar é só a pesquisa
+    "minimal": {
+        "estilo": "win11", "posicao": "baixo", "alinhamento": "centro", "altura": 44, "mostrar_rotulos": False,
+        "cantos": 8, "tamanho_icone": 22, "flutuante": True, "margem": 8, "cantos_barra": 14, "cor_fundo": "#141414",
+        "cor_botao_hover": "#262626", "cor_botao_ativo": "#2e2e2e", "indicador": "ponto", "menu_formato": "pesquisa",
+        "menu_posicao": "centro", "menu_cantos": 14,
     },
 }
 PADRAO = {
@@ -59,6 +80,8 @@ PADRAO = {
     "ocultos": [], "bandeja_fixos": [],
     "clique_meio_fecha": True, "relogio_12h": False, "mostrar_dia_semana": False, "ocultar_tela_cheia": True,
     "rodinha_troca_janela": False, "menu_cantos": 10, "menu_opacidade": 251, "menu_pesquisa_web": True,
+    "menu_formato": "win11", "menu_buscador": "google", "menu_pesquisa_config": True, "menu_mostrar_recentes": False,
+    "menu_recentes": [],
     "mac_ampliar": True, "mac_ampliacao": 1.6, "dock_ocultar": False, "topo_altura": 28, "topo_mostrar_app": True,
     "fonte": "JetBrains Mono",
     "dock_lado": "baixo",        # estilo Dock: "baixo", "esquerda" ou "direita" (plugin Dock Tools)

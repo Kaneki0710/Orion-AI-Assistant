@@ -59,7 +59,12 @@ pub struct Config {
     pub menu_cantos: i32,          // arredondamento do Iniciar
     pub menu_opacidade: u8,        // 0-255: fundo do Iniciar
     pub menu_pesquisa_web: bool,   // "Pesquisar na web" no fim da pesquisa do Iniciar
-    pub mac_ampliar: bool,         // estilo Dock: os ícones do dock crescem embaixo do mouse
+    pub menu_formato: String,      // "win11", "win10", "pesquisa" (Spotlight), "gnome" (tela cheia) ou "kde" (categorias)
+    pub menu_buscador: String,     // "google", "bing", "duckduckgo", "brave", "ecosia" ou "youtube"
+    pub menu_pesquisa_config: bool, // a pesquisa acha configurações do Windows e do Orion
+    pub menu_mostrar_recentes: bool, // apps abertos pelo Iniciar por último
+    pub menu_recentes: Vec<String>,
+    pub mac_ampliar: bool,        // estilo Dock: os ícones do dock crescem embaixo do mouse
     pub mac_ampliacao: f32,        // quanto crescem (1.2 a 2.2)
     pub dock_ocultar: bool,
     pub dock_lado: String,         // estilo Dock: "baixo", "esquerda" ou "direita" (plugin Dock Customize)
@@ -132,6 +137,11 @@ impl Default for Config {
             menu_cantos: 10,
             menu_opacidade: 251,
             menu_pesquisa_web: true,
+            menu_formato: "win11".into(),
+            menu_buscador: "google".into(),
+            menu_pesquisa_config: true,
+            menu_mostrar_recentes: false,
+            menu_recentes: vec![],
             mac_ampliar: true,
             mac_ampliacao: 1.6,
             dock_ocultar: false,
@@ -173,18 +183,40 @@ impl App {
             "win11" => {
                 c.estilo = "win11".into(); c.alinhamento = "centro".into(); c.altura = 48; c.mostrar_rotulos = false;
                 c.cantos = 4; c.tamanho_icone = 24; c.cor_fundo = "#1c1c1c".into(); c.cor_botao_hover = "#2d2d2d".into();
-                c.cor_botao_ativo = "#2d2d2d".into(); c.menu_posicao = "centro".into();
+                c.cor_botao_ativo = "#2d2d2d".into(); c.menu_posicao = "centro".into(); c.menu_formato = "win11".into(); c.posicao = "baixo".into(); c.flutuante = false;
             }
             "dock" | "mac" => {
                 c.estilo = "dock".into(); c.altura = 58; c.tamanho_icone = 40; c.cantos = 8; c.cantos_barra = 18;
                 c.margem = 6; c.cor_fundo = "#1e1f26".into(); c.cor_botao_hover = "#2e2f38".into();
                 c.cor_botao_ativo = "#2e2f38".into(); c.opacidade = 210; c.indicador = "ponto".into(); c.linha_topo = true;
-                c.mac_ampliar = true;
+                c.mac_ampliar = true; c.menu_formato = "pesquisa".into();
+            }
+            "gnome" => {
+                // GNOME: barra fininha em cima, menu de apps em tela cheia
+                c.estilo = "win11".into(); c.posicao = "cima".into(); c.alinhamento = "centro".into(); c.altura = 32;
+                c.mostrar_rotulos = false; c.cantos = 6; c.tamanho_icone = 20; c.flutuante = false; c.cor_fundo = "#000000".into();
+                c.cor_botao_hover = "#2a2a2a".into(); c.cor_botao_ativo = "#333333".into(); c.indicador = "ponto".into();
+                c.menu_formato = "gnome".into(); c.menu_posicao = "centro".into(); c.menu_cantos = 12;
+            }
+            "kde" => {
+                // KDE Plasma: painel flutuante embaixo, menu com categorias
+                c.estilo = "win10".into(); c.posicao = "baixo".into(); c.alinhamento = "esquerda".into(); c.altura = 44;
+                c.mostrar_rotulos = false; c.cantos = 6; c.tamanho_icone = 24; c.flutuante = true; c.margem = 6; c.cantos_barra = 10;
+                c.cor_fundo = "#1b1e24".into(); c.cor_botao_hover = "#2c313a".into(); c.cor_botao_ativo = "#323844".into();
+                c.indicador = "linha".into(); c.menu_formato = "kde".into(); c.menu_posicao = "barra".into(); c.menu_cantos = 8;
+                c.menu_largura = 640; c.menu_altura = 560;
+            }
+            "minimal" => {
+                // Minimal: barra centralizada e o Iniciar é só a pesquisa
+                c.estilo = "win11".into(); c.posicao = "baixo".into(); c.alinhamento = "centro".into(); c.altura = 44;
+                c.mostrar_rotulos = false; c.cantos = 8; c.tamanho_icone = 22; c.flutuante = true; c.margem = 8; c.cantos_barra = 14;
+                c.cor_fundo = "#141414".into(); c.cor_botao_hover = "#262626".into(); c.cor_botao_ativo = "#2e2e2e".into();
+                c.indicador = "ponto".into(); c.menu_formato = "pesquisa".into(); c.menu_posicao = "centro".into(); c.menu_cantos = 14;
             }
             "classico" => {
                 c.estilo = "win10".into(); c.alinhamento = "esquerda".into(); c.altura = 40; c.mostrar_rotulos = true;
                 c.cantos = 0; c.tamanho_icone = 20; c.cor_fundo = "#101010".into(); c.cor_botao_hover = "#2b2b2b".into();
-                c.cor_botao_ativo = "#383838".into(); c.menu_posicao = "barra".into();
+                c.cor_botao_ativo = "#383838".into(); c.menu_posicao = "barra".into(); c.menu_formato = "win10".into(); c.menu_cantos = 0; c.posicao = "baixo".into(); c.flutuante = false;
             }
             _ => {
                 c.estilo = "win10".into(); c.alinhamento = "esquerda".into(); c.altura = 40; c.mostrar_rotulos = false;
@@ -270,12 +302,13 @@ impl App {
             c.posicao = r.posicao.clone(); c.flutuante = r.flutuante; c.altura = r.altura; c.orion_na_barra = r.orion_na_barra;
             c.botao_iniciar = r.botao_iniciar; c.alinhamento = r.alinhamento.clone(); c.mostrar_rotulos = r.mostrar_rotulos;
             c.substituir_barra_windows = r.substituir_barra_windows; c.mostrar_area_de_trabalho = r.mostrar_area_de_trabalho;
-            c.menu_posicao = r.menu_posicao.clone();
+            c.menu_posicao = r.menu_posicao.clone(); c.menu_formato = r.menu_formato.clone(); c.menu_tecla_windows = r.menu_tecla_windows;
         } else if c.estilo == "dock" && r.estilo == "dock" {
             c.posicao = r.posicao.clone(); c.flutuante = r.flutuante; c.alinhamento = r.alinhamento.clone();
             c.mostrar_rotulos = r.mostrar_rotulos; c.mostrar_relogio = r.mostrar_relogio; c.mostrar_bandeja = r.mostrar_bandeja;
             c.mostrar_setinha = r.mostrar_setinha; c.mostrar_area_de_trabalho = r.mostrar_area_de_trabalho;
             c.menu_tecla_windows = r.menu_tecla_windows; c.efeito_vidro = r.efeito_vidro; c.menu_posicao = r.menu_posicao.clone();
+            c.menu_formato = r.menu_formato.clone();
         }
         if let Ok(txt) = serde_json::to_string_pretty(&c) {
             let _ = std::fs::write(&self.cfg_caminho, txt);
