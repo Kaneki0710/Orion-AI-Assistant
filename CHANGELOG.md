@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.8.0-beta (09/12/2026)
+**Novidades**
+- 🎨 **Temas novos na loja**: Hyperglass (barra transparente com desfoque), GitHub Escuro, Spotify Verde, Drácula, Nord, Catppuccin Mocha, Tokyo Night e Solarized, cada um com uma fonte própria (licença livre) usada só pela barra
+- 🖌️ **Temas valem em qualquer estilo** e mudam também o Iniciar, as configurações rápidas, o calendário, o monitor e os menus (cor, fonte e vidro)
+- 🧰 **Dock Tools** (plugin da loja): dock na esquerda ou na direita, fundo cobrindo a tela toda, cantos quadrados, tamanho dos ícones, esconder sozinho e sem a barra de cima
+- ⚙️ Plugins com opções ganham o botão **Configurar**, que abre uma aba própria em Plugins
+- 🖥️ **Vários monitores**: barra/dock só no principal ou em todos, barra de cima no principal, em todos ou escondida, e opção de cada monitor mostrar só os seus apps
+- 🪟 **Barras de título integradas** nas Configurações, no assistente, nos diálogos, no Orion Viewer e no instalador
+- O dock escondido aparece rapidinho quando um app abre, e as Configurações abrem na frente das outras janelas
+
+**Correções**
+- Esconder a barra de cima não deixa mais um vão no topo da tela
+- Clicar de novo no botão do perfil fecha o menu
+- Dock na lateral mostra todos os apps
+
 ## v0.7.0-beta (08/12/2026)
 **Novidades**
 - 🖥️ **Estilo Dock** (o antigo "Mac") com visual novo: sombra suave, efeito vidro, nome do app ao passar o mouse e indicador do app em foco

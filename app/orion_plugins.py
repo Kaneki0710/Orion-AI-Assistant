@@ -3,6 +3,9 @@
 plugin.json:
   id, nome, descricao, versao, autor
   temas_barra: [ {nome, estilo (mac|win11|win10|classico), cores e opções da barra...} ]   (opcional, só dados)
+  configuracoes: [ {chave (opção da barra), nome, descricao, opcoes: [[rótulo, valor], ...]} ]   (opcional; sem
+                 "opcoes" é um liga/desliga). Aparecem na aba do plugin. As marcadas com "proprio": true (opções que só
+                 o plugin oferece) voltam ao padrão quando ele é desligado/removido; as outras são atalhos e ficam.
   python: "main.py"   (opcional) — módulo com FUNCOES, FERRAMENTAS, GRUPOS e SIMPLES, igual aos recursos do Orion.
                        Roda com o mesmo acesso do Orion: só instale plugins em que você confia.
 Quais estão ligados fica em dados/plugins.json (por padrão todos ligados, menos os que têm código Python)."""
@@ -125,6 +128,13 @@ def sincronizar_abrir_com(remover=None):
         pass
 
 
+def configuracoes(p):
+    """Opções que o plugin deixa você mudar (só opções que a barra conhece)."""
+    import orion_barra as BARRA
+    return [c for c in p.get("configuracoes") or [] if isinstance(c, dict) and c.get("chave") in BARRA.PADRAO
+            and c["chave"] != "estilo" and c.get("nome")]
+
+
 def sincronizar_barra():
     """Opções da barra que vêm de plugins ("barra" no plugin.json): valem enquanto o plugin está ligado;
     desligado (ou removido), a opção volta ao padrão. Só grava o barra.json se algo mudou."""
@@ -138,9 +148,19 @@ def sincronizar_barra():
                     desejado.setdefault(k, BARRA.PADRAO[k])
                     if ativo(p):
                         desejado[k] = v
+    # opções que você escolhe na aba do plugin: valem enquanto ele está ligado; desligado, voltam ao padrão
+    vivas = set()
+    for p in listar():
+        for c in configuracoes(p):
+            if not c.get("proprio"):
+                continue
+            if ativo(p):
+                vivas.add(c["chave"])
+            else:
+                desejado.setdefault(c["chave"], BARRA.PADRAO[c["chave"]])
     # opção de plugin que já não existe (plugin apagado) também volta ao padrão
     for k in _ESTADO_BARRA.read_text(encoding="utf-8").split() if _ESTADO_BARRA.exists() else []:
-        if k in BARRA.PADRAO:
+        if k in BARRA.PADRAO and k not in vivas:
             desejado.setdefault(k, BARRA.PADRAO[k])
     atual = BARRA.ler()
     mudou = {k: v for k, v in desejado.items() if atual.get(k) != v}
@@ -148,7 +168,8 @@ def sincronizar_barra():
         BARRA.salvar(**mudou)
     try:
         CAMINHOS.DADOS.mkdir(exist_ok=True)
-        _ESTADO_BARRA.write_text(" ".join(sorted(k for p in listar() for k in (p.get("barra") or {}))), encoding="utf-8")
+        chaves = {k for p in listar() for k in (p.get("barra") or {})} | {c["chave"] for p in listar() for c in configuracoes(p) if c.get("proprio")}
+        _ESTADO_BARRA.write_text(" ".join(sorted(chaves)), encoding="utf-8")
     except OSError:
         pass
 
@@ -162,12 +183,16 @@ def temas_barra():
 
 
 def aplicar_tema_barra(tema):
-    """Aplica o estilo do tema (predefinição) e depois as cores/opções dele."""
+    """Aplica as cores, a fonte e o vidro do tema no estilo que você já usa (qualquer tema serve em qualquer
+    estilo). O "estilo" do tema é só o jeito em que ele foi pensado e aparece na miniatura."""
     import orion_barra as BARRA
-    estilo = "dock" if tema.get("estilo") == "mac" else tema.get("estilo")
-    if estilo in BARRA.PRESETS:
-        BARRA.aplicar_preset(estilo)
     valores = {k: v for k, v in tema.items() if k in BARRA.PADRAO and k != "estilo"}
+    # o que o tema não define volta ao normal (senão o vidro de um tema anterior ficava ligado)
+    valores.setdefault("efeito_vidro", False)
+    valores.setdefault("menu_opacidade", 251)
+    valores.setdefault("linha_topo", True)
+    if "cor_destaque" in valores:
+        valores["usar_destaque_windows"] = False      # senão a cor do Windows passa por cima da do tema
     if valores:
         BARRA.salvar(**valores)
     return f"Tema {tema['nome']} aplicado na barra."

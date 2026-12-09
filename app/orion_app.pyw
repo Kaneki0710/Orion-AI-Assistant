@@ -451,7 +451,9 @@ def loop_voz():
                 continue
             texto = transcrever_seguro_forcado(fala.wav) if nivel == "forte" else transcrever_seguro(fala.wav)
             comando = J.separar_comando(texto) if texto else None
-            if comando is None and nivel == "forte":          # o detector local ouviu "ei Orion" com certeza
+            if comando is None and nivel == "forte" and texto and not J.parece_chamada(texto):
+                J.log(f"ignorado (detector local achou 'Orion', mas o Whisper escreveu outra coisa): {texto[:80]}")
+            elif comando is None and nivel == "forte":        # o detector local ouviu "ei Orion" com certeza
                 comando = J.tirar_chamada(texto) if texto else ""
                 J.log(f"ATIVADO pelo detector local ('{fala.local}'); o Whisper escreveu: {texto}")
             elif comando is not None:

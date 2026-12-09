@@ -187,13 +187,23 @@ def _dia(texto):
 
 
 def _hora(texto):
-    m = re.search(r"(\d{1,2})\s*(?:[:h]\s*(\d{2}))?", str(texto or ""))
+    """Lê o horário falado. Devolve (time, certo); certo=False quando "2" pode ser 2h ou 14h."""
+    t = _sem_acento(texto)
+    if re.search(r"meio[ -]?dia", t):
+        return datetime.time(12, 0), True
+    if re.search(r"meia[ -]?noite", t):
+        return datetime.time(0, 0), True
+    m = re.search(r"(\d{1,2})\s*(?:[:h]\s*(\d{2}))?", t)
     if not m:
-        return None
+        return None, False
     h, mi = int(m.group(1)), int(m.group(2) or 0)
     if h > 23 or mi > 59:
-        return None
-    return datetime.time(h, mi)
+        return None, False
+    tarde = re.search(r"\b(da|de|a) (tarde|noite)\b|\bpm\b", t)
+    manha = re.search(r"\b(da|de) (manha|madrugada)\b|\bam\b", t)
+    if tarde and h < 12:
+        h += 12
+    return datetime.time(h, mi), bool(tarde or manha or h == 0 or h >= 12)
 
 
 def _falar_dia(d):
@@ -213,39 +223,73 @@ def _falar_dia(d):
 _trava = threading.Lock()
 
 
+def _mesmo_compromisso(a, b):
+    a, b = _norm(a), _norm(b)
+    return a == b or (min(len(a), len(b)) >= 4 and (a in b or b in a))
+
+
+def _avisar(titulo, dia, hora, avisar_antes):
+    try:
+        antes = max(0, int(float(avisar_antes or 0)))
+    except (TypeError, ValueError):
+        antes = 15
+    if not hora:
+        return ""
+    alvo = datetime.datetime.combine(dia, hora) - datetime.timedelta(minutes=antes)
+    minutos = (alvo - datetime.datetime.now()).total_seconds() / 60
+    if minutos <= 0.5:
+        return ""
+    texto = f"{titulo} " + ("agora" if antes == 0 else f"daqui a {antes} minutos")
+    _R().criar_lembrete(texto, em_minutos=minutos)
+    return " Te aviso antes." if antes else " Te aviso na hora."
+
+
 def agenda_adicionar(titulo, data="", horario="", avisar_antes=15):
+    """Marca um compromisso. Nunca grava no passado; mesmo compromisso no mesmo dia não duplica (atualiza a hora)."""
     titulo = str(titulo or "").strip()
     if not titulo:
         return "Não entendi o compromisso."
     dia = _dia(data)
     if dia is None:
         return "Não entendi o dia. Pergunte o dia ao usuário."
-    hora = _hora(horario) if horario else None
+    if dia < datetime.date.today():
+        return "Esse dia já passou. Pergunte ao usuário qual dia ele quis dizer."
+    hora, certo = _hora(horario) if horario else (None, True)
     if horario and hora is None:
         return "Não entendi o horário. Pergunte a hora ao usuário."
-    if hora and not data and datetime.datetime.combine(dia, hora) < datetime.datetime.now():
-        dia += datetime.timedelta(days=1)                # "às 9h" e já passou: amanhã
+    agora = datetime.datetime.now()
+    if hora and datetime.datetime.combine(dia, hora) <= agora:
+        tarde = datetime.time(hora.hour + 12, hora.minute) if not certo and hora.hour < 12 else None
+        if tarde and datetime.datetime.combine(dia, tarde) > agora:
+            hora = tarde                                   # "às 2" e já passou das 2h da manhã: 14h
+        elif certo and not _sem_acento(data):
+            dia += datetime.timedelta(days=1)              # "às 9h" sem dia e já passou: amanhã
+        else:
+            return (f"{hora:%H:%M} de {_falar_dia(dia)} já passou. NÃO SALVEI. Pergunte ao usuário o dia e a hora "
+                    "certos.")
+    txt_hora = hora.strftime("%H:%M") if hora else ""
+    quando = f"{_falar_dia(dia)}" + (f" às {txt_hora}" if hora else "")
     with _trava:
         ag = _ler("agenda.json", [])
         corte = (datetime.date.today() - datetime.timedelta(days=30)).isoformat()
         ag = [e for e in ag if e["dia"] >= corte]          # guarda só o último mês do que já passou
-        ag.append({"titulo": titulo, "dia": dia.isoformat(), "hora": hora.strftime("%H:%M") if hora else ""})
+        igual = next((e for e in ag if e["dia"] == dia.isoformat() and _mesmo_compromisso(e["titulo"], titulo)), None)
+        if igual and (igual["hora"] == txt_hora or not hora):
+            return f"{igual['titulo']} {quando} já estava na agenda."
+        if igual:
+            antigo = igual["titulo"]
+            igual["hora"] = txt_hora
+        else:
+            ag.append({"titulo": titulo, "dia": dia.isoformat(), "hora": txt_hora})
         ag.sort(key=lambda e: (e["dia"], e["hora"]))
         _gravar("agenda.json", ag)
-    quando = f"{_falar_dia(dia)}" + (f" às {hora:%H:%M}" if hora else "")
-    aviso = ""
-    try:
-        antes = max(0, int(float(avisar_antes or 0)))
-    except (TypeError, ValueError):
-        antes = 15
-    if hora:
-        alvo = datetime.datetime.combine(dia, hora) - datetime.timedelta(minutes=antes)
-        minutos = (alvo - datetime.datetime.now()).total_seconds() / 60
-        if minutos > 0.5:
-            texto = f"{titulo} " + ("agora" if antes == 0 else f"daqui a {antes} minutos")
-            _R().criar_lembrete(texto, em_minutos=minutos)
-            aviso = " Te aviso antes." if antes else " Te aviso na hora."
-    _J().log(f"agenda: {titulo} em {dia} {hora or ''}")
+    if igual:
+        _R().cancelar_lembrete(antigo)
+        titulo = antigo
+    aviso = _avisar(titulo, dia, hora, avisar_antes)
+    _J().log(f"agenda: {titulo} em {dia} {txt_hora}")
+    if igual:
+        return f"{titulo} já estava na agenda; mudei para {quando}.{aviso}"
     return f"Marquei {titulo} {quando}.{aviso}"
 
 
@@ -270,19 +314,62 @@ def agenda_ver(data="hoje"):
     return f"Agenda {nome}: " + "; ".join(partes) + "."
 
 
-def agenda_remover(trecho):
-    t = _norm(trecho)
-    if not t:
-        return "Qual compromisso? Diga parte do nome."
+def _tirar(escolher):
+    """Tira da agenda os compromissos que escolher(e) aceitar (e os avisos deles). Devolve quantos tirou."""
     with _trava:
         ag = _ler("agenda.json", [])
-        fica = [e for e in ag if t not in _norm(e["titulo"])]
-        _gravar("agenda.json", fica)
-    tirados = len(ag) - len(fica)
-    if not tirados:
+        sai = [e for e in ag if escolher(e)]
+        if sai:
+            _gravar("agenda.json", [e for e in ag if e not in sai])
+    for e in sai:
+        _R().cancelar_lembrete(e["titulo"])
+    _J().log(f"agenda: tirei {len(sai)} compromisso(s)")
+    return len(sai)
+
+
+def _filtro(trecho="", data=""):
+    """Escolhe compromissos por trecho do nome e/ou dia. Devolve (função, nome do dia) ou (None, erro)."""
+    t = _norm(trecho)
+    dia = None
+    if _sem_acento(data) not in ("", "tudo", "toda", "todos", "inteira", "toda a agenda"):
+        dia = _dia(data)
+        if dia is None:
+            return None, "Não entendi o dia. Pergunte o dia ao usuário."
+    return (lambda e: (not t or t in _norm(e["titulo"])) and (not dia or e["dia"] == dia.isoformat())), dia
+
+
+def agenda_remover(trecho, data="", confirmado=False):
+    if not _norm(trecho):
+        return "Qual compromisso? Diga parte do nome."
+    escolher, dia = _filtro(trecho, data)
+    if escolher is None:
+        return dia
+    achados = [e for e in _ler("agenda.json", []) if escolher(e)]
+    if not achados:
         return "Não achei esse compromisso na agenda."
-    _R().cancelar_lembrete(trecho)
-    return f"Tirei {tirados} compromisso{'s' if tirados > 1 else ''} da agenda."
+    feito = lambda: f"Tirei {_tirar(escolher)} da agenda."  # noqa: E731
+    if len(achados) == 1:
+        _tirar(escolher)
+        return f"Tirei {achados[0]['titulo']} da agenda."
+    nomes = ", ".join(e["titulo"] for e in achados[:4])
+    pedir = _J()._confirmar(f"agenda-rem:{_norm(trecho)}:{dia}", f"Achei {len(achados)}: {nomes}. Tiro todos?",
+                            confirmado, executar=feito, cancelado="Ok, deixei a agenda como estava.")
+    return pedir or feito()
+
+
+def agenda_limpar(data="tudo", confirmado=False):
+    """Apaga a agenda inteira ou de um dia (pede confirmação antes)."""
+    escolher, dia = _filtro("", data)
+    if escolher is None:
+        return dia
+    n = sum(1 for e in _ler("agenda.json", []) if escolher(e))
+    nome = f"de {_falar_dia(dia)}" if dia else "inteira"
+    if not n:
+        return f"A agenda {nome} já está vazia."
+    feito = lambda: f"Limpei a agenda {nome}: tirei {_tirar(escolher)} compromisso(s)."  # noqa: E731
+    pedir = _J()._confirmar(f"agenda-limpar:{dia}", f"Apago {n} compromisso{'s' if n > 1 else ''} da agenda {nome}?",
+                            confirmado, executar=feito, cancelado="Ok, não apaguei nada da agenda.")
+    return pedir or feito()
 
 
 # ============================================================
@@ -1790,7 +1877,7 @@ def e_o_dono(wav):
 #  REGISTRO NO JARVIS
 # ============================================================
 FUNCOES = {
-    "agenda_adicionar": agenda_adicionar, "agenda_ver": agenda_ver, "agenda_remover": agenda_remover,
+    "agenda_adicionar": agenda_adicionar, "agenda_ver": agenda_ver, "agenda_remover": agenda_remover, "agenda_limpar": agenda_limpar,
     "lista_adicionar": lista_adicionar, "lista_ver": lista_ver, "lista_remover": lista_remover,
     "cronometro": cronometro, "rastrear_encomenda": rastrear_encomenda, "esquecer_encomenda": esquecer_encomenda,
     "salvar_contato": salvar_contato, "listar_contatos": listar_contatos, "mandar_whatsapp": mandar_whatsapp,
@@ -1804,13 +1891,19 @@ FUNCOES = {
 
 _S = {"type": "string"}
 FERRAMENTAS = [
-    _f("agenda_adicionar", "Marca um compromisso na agenda (e avisa antes, se tiver horário).",
-       {"titulo": _S, "data": {"type": "string", "description": "hoje, amanha, sexta, dd/mm..."},
-        "horario": {"type": "string", "description": "HH:MM (vazio = dia inteiro)"},
+    _f("agenda_adicionar", "Marca UM compromisso na agenda (e avisa antes, se tiver horário). Chame uma vez por "
+       "compromisso; se já existir no mesmo dia, ela só ajusta a hora.",
+       {"titulo": _S, "data": {"type": "string", "description": "como o usuário disse: hoje, amanha, sexta, dd/mm... "
+                                                                 "(vazio se ele não disse o dia)"},
+        "horario": {"type": "string", "description": "como o usuário disse, COM o período se ele falou: '2 da "
+                                                     "tarde', '9 da manhã', '14:30' (vazio = dia inteiro)"},
         "avisar_antes": {"type": "number", "description": "minutos antes para avisar (padrão 15)"}}, ["titulo"]),
     _f("agenda_ver", "Mostra a agenda de um dia ('hoje', 'amanha', 'sexta', 'dd/mm') ou da 'semana'.",
        {"data": _S}, []),
-    _f("agenda_remover", "Tira compromissos da agenda que contenham o trecho.", {"trecho": _S}, ["trecho"]),
+    _f("agenda_remover", "Tira um compromisso da agenda pelo nome (opcional: só de um dia). Pede confirmação se "
+       "achar mais de um.", {"trecho": _S, "data": _S, "confirmado": {"type": "boolean"}}, ["trecho"]),
+    _f("agenda_limpar", "Limpa a agenda inteira (data vazia ou 'tudo') ou de um dia. Sempre pede confirmação.",
+       {"data": _S, "confirmado": {"type": "boolean"}}, []),
     _f("lista_adicionar", "Adiciona itens (separados por vírgula) numa lista: compras, tarefas ou outra.",
        {"itens": _S, "lista": _S}, ["itens"]),
     _f("lista_ver", "Lê uma lista (vazio = mostra quais listas existem).", {"lista": _S}, []),
@@ -1867,7 +1960,7 @@ FERRAMENTAS = [
 GRUPOS = {
     "agenda": (r"agenda|compromisso|reuniao|consulta|marca|marcar|agendar|evento|aniversario|tenho (algo|alguma|"
                r"compromisso)|o que eu tenho|prova|entrevista",
-               ["agenda_adicionar", "agenda_ver", "agenda_remover", "criar_lembrete"]),
+               ["agenda_adicionar", "agenda_ver", "agenda_remover", "agenda_limpar", "criar_lembrete"]),
     "listas": (r"\blista|compras|mercado|tarefa|afazer|pendencia|anota (ai )?(pra|para) (eu )?compr",
                ["lista_adicionar", "lista_ver", "lista_remover"]),
     "cronometro": (r"cronometro|quanto tempo (passou|faz|ja)", ["cronometro"]),
@@ -1897,14 +1990,14 @@ GRUPOS = {
                   r"lembra (do|da|de|quando|que)", ["lembrar_conversa"]),
 }
 
-SIMPLES = {"agenda_adicionar", "agenda_remover", "lista_adicionar", "lista_remover", "cronometro", "salvar_contato",
+SIMPLES = {"agenda_adicionar", "agenda_remover", "agenda_limpar", "lista_adicionar", "lista_remover", "cronometro", "salvar_contato",
            "mandar_whatsapp", "bom_dia", "cotacao", "obs", "organizar_pasta", "verificar_atualizacao",
            "atualizar_orion", "mudar_personalidade", "mudar_voz", "ver_webcam", "modo_tradutor", "instalar_programa",
            "esquecer_encomenda", "rastrear_encomenda", "listar_contatos", "agenda_ver", "lista_ver"}
 
 # regras extras do prompt, só quando o pedido é daquele assunto (prompt menor = resposta mais rápida e gasta menos)
 REGRAS_POR_GRUPO = {
-    "agenda": "Compromisso com dia/hora -> agenda_adicionar (ela já cria o aviso).",
+    "agenda": "Compromisso com dia/hora -> agenda_adicionar (ela já cria o aviso), uma vez só por compromisso; passe dia e hora do jeito que ele falou. Apagar/limpar/desmarcar -> agenda_remover ou agenda_limpar.",
     "whatsapp": "WhatsApp: só para contato salvo; sem número, pergunte e salve com salvar_contato. Fale a pergunta de "
                 "confirmação que a ferramenta devolver.",
     "organizar": "Organizar pasta: se ele disser COMO quer, monte regras; senão criterio=tipo. Fale a pergunta que a "

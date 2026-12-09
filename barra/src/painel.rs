@@ -87,6 +87,7 @@ struct Painel {
     aviso: String,
     base: Vec<u32>,
     tela: Option<Tela>,
+    vidro: crate::desenho::Vidro,
     ultimo_quadro: Instant,
     animando: bool,
     nome: String, // seu nome no Windows (rodapé)
@@ -190,8 +191,8 @@ pub fn alternar(barra: &RECT, direita: i32, esc: f32, cores: Cores, icones_face:
             return;
         }
         let face = w(icones_face);
-        let ui = w("Segoe UI");
-        let semi = w("Segoe UI Semibold");
+        let ui = w(&crate::desenho::fonte_ui());
+        let semi = w(&crate::desenho::fonte_ui());
         let q = ANTIALIASED_QUALITY as u32;
         let px = |v: f32| (v * esc) as i32;
         let (vol, mudo) = sistema::volume().unwrap_or((0.0, true));
@@ -227,6 +228,7 @@ pub fn alternar(barra: &RECT, direita: i32, esc: f32, cores: Cores, icones_face:
             aviso: String::new(),
             base: vec![],
             tela: None,
+            vidro: Default::default(),
             ultimo_quadro: Instant::now(),
             animando: false,
             nome: crate::perfil::nome(),
@@ -335,7 +337,7 @@ impl Painel {
                 let a = 0.1 * (1.0 - s as f32 / SOMBRA as f32).powi(2);
                 t.caixa(x0 - s as f32 * 0.5, y0 - s as f32 * 0.2, x1 + s as f32 * 0.5, y1 + s as f32 * 0.8, raio + s as f32, 0, a);
             }
-            t.caixa(x0, y0, x1, y1, raio, fundo, 0.985);
+            t.caixa(x0, y0, x1, y1, raio, fundo, crate::desenho::opac_paineis());
             self.base = t.pixels().to_vec();
         } else {
             t.copiar_de(&self.base);
@@ -369,6 +371,8 @@ impl Painel {
             self.transicao = None;
         }
         t.contorno(x0, y0, x1, y1, raio, misturar(fundo, 0xffffff, 0.13), 1.0);
+        self.vidro.painel(self.hwnd, self.pos.0 + SOMBRA, self.pos.1 + desloc_janela + SOMBRA, self.tam.0 - 2 * SOMBRA,
+                          self.tam.1 - 2 * SOMBRA, raio as i32);
         t.mostrar(self.hwnd, self.pos.0, self.pos.1 + desloc_janela, alfa);
         self.tela = Some(t);
     }
@@ -463,7 +467,7 @@ impl Painel {
         let ry = b.bottom - self.px(46.0);
         let raio = self.px(10.0) as f32;
         t.caixa(b.left as f32, ry as f32, b.right as f32, b.bottom as f32, raio, 0x000000, 0.18);
-        t.caixa(b.left as f32, ry as f32, b.right as f32, ry as f32 + raio, 0.0, fundo, 0.985);
+        t.caixa(b.left as f32, ry as f32, b.right as f32, ry as f32 + raio, 0.0, fundo, crate::desenho::opac_paineis());
         t.caixa(b.left as f32, ry as f32, b.right as f32, ry as f32 + raio, 0.0, 0x000000, 0.18);
         t.caixa(b.left as f32 + 1.0, ry as f32, b.right as f32 - 1.0, ry as f32 + 1.0, 0.0, misturar(fundo, 0xffffff, 0.1), 1.0);
         // esquerda: sua foto e seu nome (abre a conta no Windows); um aviso toma o lugar por uns segundos

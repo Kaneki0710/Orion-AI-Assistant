@@ -61,7 +61,13 @@ pub struct Config {
     pub menu_pesquisa_web: bool,   // "Pesquisar na web" no fim da pesquisa do Iniciar
     pub mac_ampliar: bool,         // estilo Dock: os ícones do dock crescem embaixo do mouse
     pub mac_ampliacao: f32,        // quanto crescem (1.2 a 2.2)
-    pub dock_ocultar: bool,        // estilo Dock: o dock some e volta quando o mouse encosta embaixo
+    pub dock_ocultar: bool,
+    pub dock_lado: String,         // estilo Dock: "baixo", "esquerda" ou "direita" (plugin Dock Customize)
+    pub dock_tela_toda: bool,
+    pub dock_sem_topo: bool,
+    pub monitores: String,         // barra/dock: "principal" ou "todos"
+    pub topo_monitores: String,
+    pub apps_por_monitor: bool,    // em todos os monitores: cada barra mostra só os apps abertos nela    // barra de cima do estilo Dock: "principal", "todos" ou "nenhum"       // estilo Dock: sem a barra de cima (só o dock)      // estilo Dock: o fundo do dock vai de uma ponta à outra da tela        // estilo Dock: o dock some e volta quando o mouse encosta embaixo
     pub topo_altura: i32,          // estilo Dock: altura da barra de cima
     pub topo_mostrar_app: bool,    // estilo Dock: nome do app em foco na barra de cima
     pub topo_monitor: Vec<String>, // estilo Dock: uso do sistema na barra de cima ("cpu", "memoria", "gpu", "disco")
@@ -129,6 +135,12 @@ impl Default for Config {
             mac_ampliar: true,
             mac_ampliacao: 1.6,
             dock_ocultar: false,
+            dock_lado: "baixo".into(),
+            dock_tela_toda: false,
+            dock_sem_topo: false,
+            monitores: "principal".into(),
+            topo_monitores: "principal".into(),
+            apps_por_monitor: false,
             topo_altura: 28,
             topo_mostrar_app: true,
             topo_monitor: vec![],
@@ -214,15 +226,20 @@ impl App {
 
     /// Aplica tudo depois de mudar a configuração (pelo arquivo ou pelo menu do botão direito).
     pub(crate) fn aplicar_config(&mut self) {
-        atualizar_gancho(self.cfg.menu_ativo && self.cfg.menu_tecla_windows);
+        // gancho do teclado, bandeja e barra do Windows: só a barra do monitor principal cuida
+        if !extra() {
+            atualizar_gancho(self.cfg.menu_ativo && self.cfg.menu_tecla_windows);
+        }
         self.cuidar_topo();
+        self.cuidar_monitores();
         monitor::ligar(self.monitor_ligado());
         if !self.dock_mostrar && !self.cfg.dock_ocultar {
             self.dock_mostrar = true;
         }
-        if self.cfg.mostrar_setinha { bandeja::iniciar(redesenhar_barra) } else { bandeja::parar() }
+        if self.cfg.mostrar_setinha && !extra() { bandeja::iniciar(redesenhar_barra) } else { bandeja::parar() }
         unsafe { SetTimer(self.hwnd, T_ORB, 50, None) };
-        if self.cfg.substituir_barra_windows {
+        if extra() {
+        } else if self.cfg.substituir_barra_windows {
             self.esconder_windows();
         } else {
             self.devolver_windows();

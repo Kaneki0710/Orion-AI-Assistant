@@ -61,30 +61,24 @@ def _arq_lembretes():
 
 
 def _quando(em_minutos=0, horario="", data=""):
+    """Quando avisar. Usa o mesmo jeito de ler dia/hora da agenda; nunca devolve horário que já passou."""
     agora = datetime.datetime.now()
-    if em_minutos and float(em_minutos) > 0:
-        return agora + datetime.timedelta(minutes=float(em_minutos))
-    m = re.search(r"(\d{1,2})\s*(?:[:h]\s*(\d{2}))?", str(horario or ""))
-    if not m:
+    try:
+        if em_minutos and float(em_minutos) > 0:
+            return agora + datetime.timedelta(minutes=float(em_minutos))
+    except (TypeError, ValueError):
         return None
-    hora, minuto = int(m.group(1)), int(m.group(2) or 0)
-    if hora > 23 or minuto > 59:
+    ex = _J().EXTRAS
+    hora, certo = ex._hora(horario) if horario else (None, False)
+    dia = ex._dia(data)
+    if not hora or not dia:
         return None
-    dia = agora.date()
-    d = _J()._normalizar(str(data or "")).strip()
-    if "depois de amanha" in d:
-        dia += datetime.timedelta(days=2)
-    elif "amanha" in d:
-        dia += datetime.timedelta(days=1)
-    elif re.fullmatch(r"\d{4}-\d{2}-\d{2}", d):
-        dia = datetime.date.fromisoformat(d)
-    elif re.fullmatch(r"\d{1,2}/\d{1,2}(/\d{4})?", d):
-        partes = [int(x) for x in d.split("/")]
-        dia = datetime.date(partes[2] if len(partes) == 3 else agora.year, partes[1], partes[0])
-    alvo = datetime.datetime.combine(dia, datetime.time(hora, minuto))
-    if alvo <= agora and not d:          # "às 8h" e já passou das 8 -> amanhã
-        alvo += datetime.timedelta(days=1)
-    return alvo
+    alvo = datetime.datetime.combine(dia, hora)
+    if alvo <= agora and not certo and hora.hour < 12 and alvo + datetime.timedelta(hours=12) > agora:
+        alvo += datetime.timedelta(hours=12)           # "às 2" e já passou das 2h da manhã: 14h
+    elif alvo <= agora and certo and not ex._sem_acento(data):
+        alvo += datetime.timedelta(days=1)             # "às 8h" sem dia e já passou: amanhã
+    return alvo if alvo > agora else None
 
 
 def _descrever(alvo):
@@ -101,7 +95,7 @@ def _descrever(alvo):
 def criar_lembrete(texto, em_minutos=0, horario="", data=""):
     alvo = _quando(em_minutos, horario, data)
     if not alvo:
-        return "Não entendi quando. Pergunte daqui a quanto tempo ou que horas."
+        return "NÃO SALVEI: não entendi quando ou esse horário já passou. Pergunte daqui a quanto tempo ou que horas."
     with _trava_lembretes:
         lista = _J().carregar_json(_arq_lembretes(), [])
         lista.append({"texto": texto.strip(), "quando": alvo.isoformat(timespec="seconds")})
@@ -968,7 +962,8 @@ FUNCOES = {
 FERRAMENTAS = [
     _f("criar_lembrete", "Cria um lembrete ou timer. Use em_minutos para 'daqui a X' ou horario (HH:MM) + data opcional.",
        {"texto": {"type": "string", "description": "O que lembrar, ex: 'tirar a pizza do forno'"},
-        "em_minutos": {"type": "number"}, "horario": {"type": "string", "description": "ex: 18:30"},
+        "em_minutos": {"type": "number"}, "horario": {"type": "string", "description": "como o usuário disse, com o período se ele falou: "
+                                                                "'18:30', '2 da tarde'"},
         "data": {"type": "string", "description": "'amanha', 'dd/mm' ou vazio (hoje)"}}, ["texto"]),
     _f("listar_lembretes", "Lista os lembretes marcados.", {}, []),
     _f("cancelar_lembrete", "Cancela lembretes que contenham o trecho (ou 'todos').", {"trecho": {"type": "string"}}, []),

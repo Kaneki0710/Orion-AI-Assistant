@@ -8,6 +8,9 @@ impl App {
         if self.escondida_tela_cheia {
             return;
         }
+        if !self.dock() {
+            self.vidro_dock(None);
+        }
         if self.dock() {
             self.renderizar_dock();
             return;
@@ -323,6 +326,20 @@ pub(crate) fn face_texto(pedida: &str) -> String {
     [pedida.to_string(), nerd].into_iter().find(|n| fonte_existe(n)).unwrap_or_else(|| "Segoe UI".into())
 }
 
+/// Fonte dos painéis (Iniciar, configurações rápidas, calendário, menus): a mesma da barra, para o tema valer
+/// em tudo. Atualizada quando as fontes da barra são criadas.
+static FONTE_UI: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub(crate) fn definir_fonte_ui(f: &str) {
+    if let Ok(mut g) = FONTE_UI.lock() {
+        *g = f.to_string();
+    }
+}
+
+pub(crate) fn fonte_ui() -> String {
+    FONTE_UI.lock().ok().map(|g| g.clone()).filter(|f| !f.is_empty()).unwrap_or_else(|| "Segoe UI".into())
+}
+
 /// Fonte dos ícones do Windows: "Segoe Fluent Icons" (Win 11) ou "Segoe MDL2 Assets" (Win 10).
 pub(crate) fn face_icones() -> String {
     if fonte_existe("Segoe Fluent Icons") { "Segoe Fluent Icons".into() } else { "Segoe MDL2 Assets".into() }
@@ -515,6 +532,87 @@ pub(crate) fn destaque_do_windows() -> u32 {
         let ok = RegGetValueW(HKEY_CURRENT_USER, w("Software\\Microsoft\\Windows\\DWM").as_ptr(), w("AccentColor").as_ptr(),
                               RRF_RT_REG_DWORD, std::ptr::null_mut(), &mut v as *mut u32 as *mut _, &mut tam);
         if ok == 0 { v & 0x00ffffff } else { 0xd47800 }
+    }
+}
+
+/// Painéis (Iniciar, configurações rápidas, calendário, monitor) com o tema de vidro: transparência do fundo
+/// e desfoque atrás. Valem para o processo todo; a barra atualiza quando a configuração muda.
+static PAINEIS_VIDRO: AtomicBool = AtomicBool::new(false);
+static PAINEIS_OPAC: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(251);
+
+pub(crate) fn definir_paineis(vidro_ligado: bool, opacidade: u8) {
+    PAINEIS_VIDRO.store(vidro_ligado, Ordering::Relaxed);
+    PAINEIS_OPAC.store(opacidade, Ordering::Relaxed);
+}
+
+/// Opacidade do fundo dos painéis (0-1): sólida sem vidro; com vidro, a do menu (nunca invisível).
+pub(crate) fn opac_paineis() -> f32 {
+    if PAINEIS_VIDRO.load(Ordering::Relaxed) { (PAINEIS_OPAC.load(Ordering::Relaxed).max(90) as f32 / 255.0).min(0.985) } else { 0.985 }
+}
+
+/// Janelinha de desfoque que fica logo atrás de outra (só onde ela tem fundo, sem pegar a sombra).
+/// Só mexe no Windows quando o lugar ou o tamanho mudam.
+#[derive(Default)]
+pub(crate) struct Vidro {
+    h: HWND,
+    ult: Option<(i32, i32, i32, i32, i32)>,
+}
+
+impl Vidro {
+    pub(crate) fn mostrar(&mut self, dono: HWND, r: RECT, raio: i32) {
+        unsafe {
+            if self.h == 0 {
+                let inst = GetModuleHandleW(std::ptr::null());
+                let classe = w("OrionVidro");
+                let wc = WNDCLASSW {
+                    style: 0, lpfnWndProc: Some(DefWindowProcW), cbClsExtra: 0, cbWndExtra: 0, hInstance: inst, hIcon: 0,
+                    hCursor: 0, hbrBackground: GetStockObject(BLACK_BRUSH), lpszMenuName: std::ptr::null(),
+                    lpszClassName: classe.as_ptr(),
+                };
+                RegisterClassW(&wc);
+                self.h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, classe.as_ptr(),
+                                         std::ptr::null(), WS_POPUP, 0, 0, 1, 1, 0, 0, inst, std::ptr::null());
+                // sem dono: janela com dono fica sempre NA FRENTE dele (e o vidro tem que ficar atrás)
+                if self.h == 0 {
+                    return;
+                }
+                vidro(self.h, true);
+            }
+            let novo = (r.left, r.top, r.right, r.bottom, raio);
+            if self.ult != Some(novo) {
+                let (lw, lh) = ((r.right - r.left).max(1), (r.bottom - r.top).max(1));
+                SetWindowRgn(self.h, CreateRoundRectRgn(0, 0, lw + 1, lh + 1, raio * 2, raio * 2), 1);
+                SetWindowPos(self.h, dono, r.left, r.top, lw, lh, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                self.ult = Some(novo);
+            } else {
+                // o painel pode ter vindo para a frente depois: confere que o vidro continua logo atrás dele
+                SetWindowPos(self.h, dono, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+            }
+        }
+    }
+
+    pub(crate) fn esconder(&mut self) {
+        if self.h != 0 && self.ult.is_some() {
+            unsafe { ShowWindow(self.h, SW_HIDE) };
+        }
+        self.ult = None;
+    }
+
+    /// Painel: mostra atrás do retângulo do fundo se o tema tem vidro; senão esconde.
+    pub(crate) fn painel(&mut self, dono: HWND, x: i32, y: i32, larg: i32, alt: i32, raio: i32) {
+        if PAINEIS_VIDRO.load(Ordering::Relaxed) {
+            self.mostrar(dono, RECT { left: x, top: y, right: x + larg, bottom: y + alt }, raio);
+        } else {
+            self.esconder();
+        }
+    }
+}
+
+impl Drop for Vidro {
+    fn drop(&mut self) {
+        if self.h != 0 {
+            unsafe { DestroyWindow(self.h) };
+        }
     }
 }
 

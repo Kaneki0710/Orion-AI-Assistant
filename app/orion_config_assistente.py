@@ -7,6 +7,7 @@ import jarvis as J
 import orion_tema
 
 from orion_ui_widgets import (
+    BarraTitulo,
     BORDA,
     Botao,
     CAMPO,
@@ -44,6 +45,7 @@ class Assistente:
         top.resizable(False, False)
         top.attributes("-topmost", True)
         top.protocol("WM_DELETE_WINDOW", self.concluir)
+        BarraTitulo(top, bg=LATERAL, titulo="Configurar o Orion", maximizar=False)
         try:
             self._img_icone = __import__("PIL.ImageTk", fromlist=["ImageTk"]).PhotoImage(orion_tema.icone_imagem(64))
             top.iconphoto(False, self._img_icone)

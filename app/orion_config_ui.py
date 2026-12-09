@@ -14,6 +14,7 @@ import jarvis as J
 import orion_tema
 
 from orion_ui_widgets import (
+    BarraTitulo,
     confirmar,
     BORDA,
     Botao,
@@ -64,12 +65,34 @@ def abrir(app, E):
     if _janela is not None:
         try:
             _janela.top.deiconify()
-            _janela.top.lift()
-            _janela.top.focus_force()
+            trazer_para_frente(_janela.top)
             return
         except Exception:
             _janela = None
     _janela = Configuracoes(app, E)
+    _janela.top.after(30, lambda: trazer_para_frente(_janela.top))
+
+
+def trazer_para_frente(top):
+    """Põe a janela na frente com o foco. O Windows não deixa um programa em segundo plano (bandeja, atalho,
+    voz) roubar o foco; ligando a fila de entrada à do app em foco por um instante, ele deixa."""
+    try:
+        u = ctypes.windll.user32
+        h = u.GetParent(top.winfo_id()) or top.winfo_id()
+        frente = u.GetForegroundWindow()
+        eu = ctypes.windll.kernel32.GetCurrentThreadId()
+        dele = u.GetWindowThreadProcessId(frente, None) if frente else 0
+        ligou = dele and dele != eu and u.AttachThreadInput(dele, eu, True)
+        if u.IsIconic(h):
+            u.ShowWindow(h, 9)                   # SW_RESTORE
+        u.BringWindowToTop(h)
+        u.SetForegroundWindow(h)
+        if ligou:
+            u.AttachThreadInput(dele, eu, False)
+        top.lift()
+        top.focus_force()
+    except Exception:
+        top.lift()
 
 
 
@@ -91,8 +114,7 @@ class Configuracoes(PaginasConfig):
             top.iconphoto(False, self._icone_janela())
         except Exception:
             pass
-        top.update_idletasks()
-        self._barra_escura()
+        self.barra_titulo = BarraTitulo(top, bg=LATERAL, titulo="Orion — Configurações")
 
         # --- barra lateral ---
         lateral = tk.Frame(top, bg=LATERAL, width=244)
@@ -210,18 +232,6 @@ class Configuracoes(PaginasConfig):
         top.after(150, lambda: (top.lift(), top.focus_force()))
 
     # ---------- janela ----------
-    def _barra_escura(self):
-        try:
-            hwnd = ctypes.windll.user32.GetParent(self.top.winfo_id())
-            sim = ctypes.c_int(1)
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(sim), 4)      # barra de título escura
-            cor = ctypes.c_int(int(FUNDO[5:7] + FUNDO[3:5] + FUNDO[1:3], 16))          # mesma cor do fundo
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(cor), 4)      # cor da barra (Win 11)
-            canto = ctypes.c_int(2)
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(canto), 4)    # cantos arredondados
-        except Exception:
-            pass
-
     def _arte_cabecalho(self):
         """Faixa do topo: brilho suave da cor do tema + estrelinhas (desenhada uma vez com o Pillow)."""
         try:

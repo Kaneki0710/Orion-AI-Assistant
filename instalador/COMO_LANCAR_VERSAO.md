@@ -1,6 +1,6 @@
 # Como lançar uma versão nova com instalador
 
-1. Mude o número em `app/orion_caminhos.py`:  `VERSAO = "0.2.1-alpha"`
+1. Mude o número em `app/orion_caminhos.py`:  `VERSAO = "0.1.2-alpha"`
 2. (uma vez só) instale o compilador:  `pip install ziglang`
 3. Nesta pasta, rode:  `python build_instalador.py`
 4. Sai na pasta principal: **`Instalar-Orion-AI-Assistant-v<versão>.exe`**

@@ -171,6 +171,7 @@ struct Menu {
     arrasto: Option<(Alvo, i32, i32, HWND)>,
     base: Vec<u32>,
     tela: Option<Tela>,
+    vidro: crate::desenho::Vidro,
     lista_tela: Option<Tela>,
     ultimo_quadro: Instant,
     animando: bool,
@@ -277,8 +278,8 @@ pub fn alternar(barra: &RECT, ancora_x: i32, esc: f32, op: Opcoes, glifos_face: 
         if hwnd == 0 {
             return;
         }
-        let ui = w("Segoe UI");
-        let ui_semi = w("Segoe UI Semibold");
+        let ui = w(&crate::desenho::fonte_ui());
+        let ui_semi = w(&crate::desenho::fonte_ui());
         let face = w(glifos_face);
         let q = ANTIALIASED_QUALITY as u32;
         let px = |v: f32| (v * esc) as i32;
@@ -335,6 +336,7 @@ pub fn alternar(barra: &RECT, ancora_x: i32, esc: f32, op: Opcoes, glifos_face: 
             arrasto: None,
             base: vec![],
             tela: None,
+            vidro: Default::default(),
             lista_tela: None,
             ultimo_quadro: Instant::now(),
             animando: false,
@@ -606,6 +608,8 @@ impl Menu {
         t.texto("\u{E7E8}", self.glifos, er, 1, txt, 1.0);
         self.areas.push((Alvo::Energia, er));
         t.contorno(x0, y0, x1, y1, raio, misturar(fundo, 0xffffff, 0.12), 1.0);
+        self.vidro.painel(self.hwnd, self.pos.0 + SOMBRA, self.pos.1 + desloc_janela + SOMBRA, self.tam.0 - 2 * SOMBRA,
+                          self.tam.1 - 2 * SOMBRA, raio as i32);
         t.mostrar(self.hwnd, self.pos.0, self.pos.1 + desloc_janela, alfa);
         self.tela = Some(t);
     }

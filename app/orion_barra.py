@@ -61,6 +61,12 @@ PADRAO = {
     "rodinha_troca_janela": False, "menu_cantos": 10, "menu_opacidade": 251, "menu_pesquisa_web": True,
     "mac_ampliar": True, "mac_ampliacao": 1.6, "dock_ocultar": False, "topo_altura": 28, "topo_mostrar_app": True,
     "fonte": "JetBrains Mono",
+    "dock_lado": "baixo",        # estilo Dock: "baixo", "esquerda" ou "direita" (plugin Dock Tools)
+    "dock_tela_toda": False,
+    "dock_sem_topo": False,
+    "monitores": "principal",      # barra/dock: "principal" ou "todos" (uma em cada monitor)
+    "topo_monitores": "principal",
+    "apps_por_monitor": False,     # em todos os monitores: cada barra mostra só os apps abertos nela # barra de cima do estilo Dock: "principal", "todos" ou "nenhum"      # estilo Dock: sem a barra de cima (plugin Dock Tools)     # estilo Dock: fundo do dock de uma ponta à outra da tela (plugin Dock Tools)
     "monitor_painel": True,      # clique no monitor: painel com gráficos (False = menu simples)   # fonte dos textos da barra (sem ela, a barra usa Segoe UI)
     "topo_monitor": [],   # uso do sistema na barra de cima do estilo Dock (o plugin Monitor do sistema liga)
 }

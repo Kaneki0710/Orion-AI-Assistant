@@ -240,6 +240,7 @@ impl App {
 
     pub(crate) fn atualizar_janelas(&mut self) -> bool {
         let mut novas = listar_janelas(self.hwnd);
+        novas.retain(|j| self.janela_e_daqui(j.hwnd));
         if !self.cfg.ocultos.is_empty() {
             let ocultos: Vec<String> = self.cfg.ocultos.iter().map(|o| o.to_lowercase()).collect();
             novas.retain(|j| !ocultos.contains(&j.exe));
@@ -250,6 +251,15 @@ impl App {
         b.sort();
         let mudou = a != b;
         let vivas: Vec<isize> = novas.iter().map(|j| j.hwnd).collect();
+        // abriu um app novo com o dock escondido: o dock aparece deslizando e some de novo daqui a pouco
+        let abriu = !self.janelas.is_empty() && novas.iter().any(|j| !self.janelas.iter().any(|v| v.hwnd == j.hwnd));
+        if abriu && self.dock() && self.cfg.dock_ocultar && !self.dock_mostrar {
+            self.dock_mostrar = true;
+            self.pedir_animacao();
+            if self.mouse_x.is_none() {
+                unsafe { SetTimer(self.hwnd, T_OCULTAR, 2500, None) };
+            }
+        }
         self.icones.retain(|k, _| vivas.contains(k));
         self.janelas = novas;
         mudou

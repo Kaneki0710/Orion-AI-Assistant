@@ -63,6 +63,27 @@ static TOPO: AtomicBool = AtomicBool::new(false);
 fn topo() -> bool {
     TOPO.load(Ordering::Relaxed)
 }
+
+/// Barra de outro monitor (aberta pela principal com --tela esquerda,cima,direita,baixo).
+static TELA_EXTRA: std::sync::OnceLock<RECT> = std::sync::OnceLock::new();
+
+fn extra() -> bool {
+    TELA_EXTRA.get().is_some()
+}
+
+/// Retângulo do monitor desta barra: o de --tela, ou o principal.
+pub(crate) fn tela_rect() -> RECT {
+    TELA_EXTRA.get().copied().unwrap_or_else(|| unsafe {
+        RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) }
+    })
+}
+
+/// Lê "--tela l,t,r,b".
+fn ler_tela(args: &[String]) -> Option<RECT> {
+    let v: Vec<i32> = args.iter().position(|a| a == "--tela").and_then(|i| args.get(i + 1))?
+        .split(',').filter_map(|n| n.trim().parse().ok()).collect();
+    (v.len() == 4 && v[2] > v[0] && v[3] > v[1]).then(|| RECT { left: v[0], top: v[1], right: v[2], bottom: v[3] })
+}
 const WM_ORION_ESTADO: u32 = WM_APP + 1; // wParam = modo (0 dormindo, 1 ouvindo, 2 pensando, 3 falando), lParam = nível 0-100
 const WM_ORION_FECHAR: u32 = WM_APP + 2;
 const WM_APPBAR: u32 = WM_APP + 3;
@@ -308,7 +329,10 @@ impl App {
                 DeleteObject(self.fonte);
                 DeleteObject(self.fonte_peq);
             }
-            let nome = w(&face_texto(&self.cfg.fonte));
+            let face = face_texto(&self.cfg.fonte);
+            definir_fonte_ui(&face);
+            definir_paineis(self.cfg.efeito_vidro, self.cfg.menu_opacidade);
+            let nome = w(&face);
             self.fonte = CreateFontW(-self.px(12), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY as u32, 0, nome.as_ptr());
             self.fonte_peq = CreateFontW(-self.px(11), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY as u32, 0, nome.as_ptr());
             if self.fonte_icones != 0 {
@@ -334,6 +358,9 @@ impl App {
     fn montar(&mut self) {
         let mut rc: RECT = unsafe { std::mem::zeroed() };
         unsafe { GetClientRect(self.hwnd, &mut rc) };
+        if self.lado_dock() != 0 {
+            rc.right = rc.bottom; // dock em pé: o comprimento é a altura da janela (senão os apps não cabem)
+        }
         let h = self.altura();
         let win11 = self.cfg.estilo == "win11";
         let larg_icone = if self.dock() {
@@ -712,7 +739,7 @@ unsafe fn wndproc_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
                         }
                         a.conferir_tela_cheia();
                         a.conferir_dock_livre();
-                        if a.cfg.substituir_barra_windows {
+                        if a.cfg.substituir_barra_windows && !extra() {
                             // o Windows às vezes mostra a barra dele de novo (ex.: depois de trocar de resolução)
                             let mut voltou = false;
                             for b in barras_windows() {
@@ -813,6 +840,7 @@ unsafe fn wndproc_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
                 T_CONFIG => {
                     let mudou = com_app(|a| {
                         a.cuidar_topo(); // a barra de cima caiu? abre de novo
+                        a.cuidar_monitores();
                         let m = a.ler_config();
                         if m {
                             a.aplicar_config();
@@ -835,6 +863,7 @@ unsafe fn wndproc_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
         WM_MOUSEMOVE => {
             let x = (lp & 0xffff) as i16 as i32;
             let y = ((lp >> 16) & 0xffff) as i16 as i32;
+            let (x, y) = com_app(|a| a.para_logico(x, y)).unwrap_or((x, y));
             com_app(|a| {
                 if !a.rastreando_mouse {
                     let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
@@ -912,6 +941,7 @@ unsafe fn wndproc_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
         WM_LBUTTONDOWN => {
             let x = (lp & 0xffff) as i16 as i32;
             let y = ((lp >> 16) & 0xffff) as i16 as i32;
+            let (x, y) = com_app(|a| a.para_logico(x, y)).unwrap_or((x, y));
             com_app(|a| {
                 if let Some(i) = a.indice_em(x, y) {
                     let esq = if a.dock() { a.layout_dock()[i].0 as i32 } else { a.botoes[i].rc.left };
@@ -929,6 +959,7 @@ unsafe fn wndproc_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
         WM_LBUTTONUP => {
             let x = (lp & 0xffff) as i16 as i32;
             let y = ((lp >> 16) & 0xffff) as i16 as i32;
+            let (x, y) = com_app(|a| a.para_logico(x, y)).unwrap_or((x, y));
             let (arrastou, alvo) = com_app(|a| {
                 let arr = a.arrasto.take();
                 a.pressionado = None;
@@ -1006,6 +1037,7 @@ unsafe fn wndproc_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
             // botão do meio numa janela da barra: fecha ela (igual ao Windows)
             let x = (lp & 0xffff) as i16 as i32;
             let y = ((lp >> 16) & 0xffff) as i16 as i32;
+            let (x, y) = com_app(|a| a.para_logico(x, y)).unwrap_or((x, y));
             let alvo = com_app(|a| if a.cfg.clique_meio_fecha { a.botao_em(x, y) } else { None }).flatten();
             if let Some(Alvo::Janela(h)) = alvo {
                 PostMessageW(h, WM_CLOSE, 0, 0);
@@ -1015,6 +1047,7 @@ unsafe fn wndproc_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
         WM_RBUTTONUP => {
             let x = (lp & 0xffff) as i16 as i32;
             let y = ((lp >> 16) & 0xffff) as i16 as i32;
+            let (x, y) = com_app(|a| a.para_logico(x, y)).unwrap_or((x, y));
             let alvo = com_app(|a| a.botao_em(x, y)).flatten();
             clique_direito(hwnd, alvo);
             0
@@ -1075,7 +1108,7 @@ unsafe fn wndproc_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
             painel::ao_fechar_barra();
             com_app(|a| {
                 if let Some(mut f) = a.filho.take() {
-                    let _ = f.kill();
+                    dock::fechar_filho(&mut f);
                 }
                 a.devolver_windows();
                 if a.appbar {
@@ -1100,8 +1133,13 @@ fn main() {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let args: Vec<String> = std::env::args().collect();
         TOPO.store(args.iter().any(|a| a == "--topo"), Ordering::SeqCst);
-        // uma barra só (e uma barra de cima só)
-        let mutex = CreateMutexW(std::ptr::null(), 1, w(if topo() { "OrionBarra_topo" } else { "OrionBarra_unica" }).as_ptr());
+        if let Some(r) = ler_tela(&args) {
+            let _ = TELA_EXTRA.set(r);
+        }
+        // uma barra só (e uma barra de cima só) por monitor
+        let nome_mutex = format!("{}{}", if topo() { "OrionBarra_topo" } else { "OrionBarra_unica" },
+                                 TELA_EXTRA.get().map(|r| format!("_{}_{}", r.left, r.top)).unwrap_or_default());
+        let mutex = CreateMutexW(std::ptr::null(), 1, w(&nome_mutex).as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
             return;
         }
@@ -1140,7 +1178,8 @@ fn main() {
             std::env::current_exe().unwrap_or_default().with_file_name("barra.json")
         });
         let inst = GetModuleHandleW(std::ptr::null());
-        let classe = w(if topo() { CLASSE_TOPO } else { CLASSE });
+        // a das outras telas tem outro nome de classe: o Orion conversa só com a principal
+        let classe = w(if topo() { CLASSE_TOPO } else if extra() { "OrionBarraExtra" } else { CLASSE });
         let wc = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(wndproc),
@@ -1232,13 +1271,15 @@ fn main() {
         app.vol = sistema::volume().unwrap_or((0.0, false));
         app.rede = sistema::rede();
         app.bat = sistema::bateria();
-        atualizar_gancho(app.cfg.menu_ativo && app.cfg.menu_tecla_windows);
-        let setinha = app.cfg.mostrar_setinha;
+        if !extra() {
+            atualizar_gancho(app.cfg.menu_ativo && app.cfg.menu_tecla_windows);
+        }
+        let setinha = app.cfg.mostrar_setinha && !extra();
         if app.cfg_mtime.is_none() {
             app.salvar_config(); // primeira vez: cria o arquivo com o padrão, para dar para editar
         }
         app.criar_fontes();
-        if app.cfg.substituir_barra_windows {
+        if app.cfg.substituir_barra_windows && !extra() {
             app.esconder_windows();
         }
         app.posicionar();

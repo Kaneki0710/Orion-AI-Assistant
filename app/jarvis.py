@@ -135,10 +135,29 @@ def _espera_do_erro(msg):
 _INGLES = re.compile(r"\b(the|assistant|user|should|need|needs|just|probably|respond|maybe|let's|we|will|it|is|and|to)\b", re.I)
 
 
+# 3+ pedaços seguidos sem letra nem número ("… ... { ) )"): o modelo degenerou daqui pra frente
+_LIXO = re.compile(r"(?:\s*(?:\.{2,}|…|[{}()\[\]<>\"'|\\/~^`*_=+-]+)){3,}")
+
+
+def _cortar_lixo(texto):
+    """Corta a resposta onde ela vira lixo (reticências e símbolos em sequência) e tira espaços estranhos."""
+    texto = re.sub(r"[  -​  　﻿]", " ", texto)
+    m = _LIXO.search(texto)
+    if m:
+        texto = texto[:m.start()].rstrip(" ,;:-")
+        if texto and texto[-1] not in ".!?":
+            texto += "."
+    texto = re.sub(r"(?:\s*(?:\.{3,}|…)){2,}", "…", texto)      # "… … ..." que sobrou vira um só
+    texto = re.sub(r"[ \t]+", " ", texto)
+    texto = re.sub(r"\n\s*\n+", "\n", texto).strip()
+    return texto if re.search(r"[A-Za-zÀ-ÿ0-9]", texto) else ""
+
+
 def _limpar_resposta(texto, modelo=""):
     """Tira 'pensamentos' em inglês que alguns modelos deixam vazar na resposta."""
     original = texto.strip()
     texto = re.sub(r"<think>.*?</think>", "", texto, flags=re.S)
+    texto = _cortar_lixo(texto)
     frases = [f.strip() for f in re.split(r"(?<=[.!?])\s*(?=[A-ZÀ-Ú])|\n+", texto) if f.strip()]
     boas = []
     for f in frases:
@@ -279,7 +298,8 @@ COM_PASTAS = {"arquivos", "pastas", "codigo", "organizar", "resumir", "scripts"}
 
 def prompt_sistema(grupos=None):
     grupos = set(grupos or ())
-    agora = datetime.datetime.now().strftime("%a %d/%m/%Y %H:%M")
+    _d = datetime.datetime.now()
+    agora = f"{EXTRAS.NOMES_DIAS[_d.weekday()]} {_d:%d/%m/%Y %H:%M} (24h)"
     fatos = "; ".join(memoria) or "(nada)"
     partes = [
         f'Você é {config.NOME_ASSISTENTE}, assistente de voz (estilo Jarvis) no PC Windows do usuário; chame-o de '
@@ -3191,6 +3211,19 @@ def separar_comando(texto):
             resto = (originais if len(originais) == len(palavras) else palavras)[i + usadas:]
             return " ".join(resto).strip(" ,.!?…")
     return None
+
+
+def parece_chamada(texto):
+    """O detector local jurou ouvir "Hey Orion": confere se o Whisper escreveu algo com cara de chamada
+    ("Rei óleo", "E aí, Oro", "Ei, Orum") e não uma frase qualquer de vídeo ("É pior.", "Ei, eu não...")."""
+    p = _normalizar(texto).split()
+    fortes = set(config.PREFIXOS_ATIVACAO) - {"e", "ai", "a"}
+    for i in range(min(len(p) - 1, 4)):
+        chamou = p[i] in fortes or (p[i] == "e" and p[i + 1] == "ai")
+        prox = p[i + 2] if p[i] == "e" and p[i + 1] == "ai" and i + 2 < len(p) else p[i + 1]
+        if chamou and prox not in ("eu", "e", "ai") and re.match(r"h?i?o", prox):
+            return True
+    return False
 
 
 def tirar_chamada(texto):

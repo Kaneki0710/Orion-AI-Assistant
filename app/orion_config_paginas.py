@@ -1,6 +1,5 @@
 """Páginas das Configurações do Orion (geral, voz, escuta, aparência, pastas, integrações, barra, chaves,
 plugins, sobre) e as ações delas. A classe Configuracoes herda de PaginasConfig."""
-import ctypes
 import os
 import subprocess
 import sys
@@ -18,6 +17,7 @@ import jarvis as J
 import orion_tema
 
 from orion_ui_widgets import (
+    BarraTitulo,
     Alternador,
     BORDA,
     Botao,
@@ -286,6 +286,7 @@ class PaginasConfig:
         d.configure(bg=CARTAO)
         d.resizable(False, False)
         d.transient(self.top)
+        BarraTitulo(d, bg=CARTAO, titulo="Orion", minimizar=False, maximizar=False)
         d.grab_set()
         tk.Label(d, text="Cadastrar sua voz", bg=CARTAO, fg=TEXTO, font=UI.fonte(14, "bold"), anchor="w").pack(
             fill="x", padx=24, pady=(22, 8))
@@ -485,11 +486,23 @@ class PaginasConfig:
                                          40, 100, 5, lambda v: f"{int(v)}%").pack())
         self.linha("legenda", "Fonte da barra", "Usada no relógio e nos nomes. Se não estiver instalada, a barra usa "
                    "Segoe UI.",
-                   lambda p: Seletor(p, [("JetBrains Mono", "JetBrains Mono"), ("Segoe UI", "Segoe UI"),
-                                         ("Cascadia Code", "Cascadia Code"), ("Bahnschrift", "Bahnschrift")],
+                   lambda p: Seletor(p, [(f, f) for f in self._fontes_barra(b["fonte"])],
                                      b["fonte"], lambda v: self._barra(fonte=v), self.acento).pack())
         self.linha("olho", "Efeito vidro", "Desfoca o conteúdo atrás da barra. Recomendado com opacidade abaixo de 80%.",
                    lambda p: Alternador(p, b["efeito_vidro"], lambda v: self._barra(efeito_vidro=v), self.acento).pack())
+        self.secao("Monitores")
+        self.linha("barra", "Barra / dock", "Aparece só no monitor principal ou em todos (vale para todos os "
+                   "estilos).",
+                   lambda p: Seletor(p, [("Só no principal", "principal"), ("Em todos", "todos")], b["monitores"],
+                                     lambda v: self._barra(monitores=v), self.acento).pack())
+        self.linha("barra", "Cada monitor com os seus apps", "Com a barra em todos os monitores, cada uma "
+                   "mostra só os apps abertos nela. Desligado: todas mostram todos os apps.",
+                   lambda p: Alternador(p, b["apps_por_monitor"], lambda v: self._barra(apps_por_monitor=v),
+                                        self.acento).pack())
+        self.linha("barra", "Barra de cima (estilo Dock)", "A barra com menu, relógio e bandeja no topo da tela.",
+                   lambda p: Seletor(p, [("Só no principal", "principal"), ("Em todos", "todos"),
+                                         ("Esconder", "nenhum")], b["topo_monitores"],
+                                     lambda v: self._barra(topo_monitores=v), self.acento).pack())
         self.secao("Animações e orb")
         self.linha("aparencia", "Animações", "Transições ao passar o mouse, abrir e reorganizar apps.",
                    lambda p: Alternador(p, b["animacoes"], lambda v: self._barra(animacoes=v), self.acento).pack())
@@ -618,13 +631,23 @@ class PaginasConfig:
             status = "configurada" if atual else "não configurada"
             self.linha("chaves", f"{titulo}: {status}", desc, ctrl)
 
+    @staticmethod
+    def _fontes_barra(atual):
+        """Fontes do seletor: as do Windows/Orion, as que os temas instalados trazem e a que está em uso."""
+        import orion_plugins as PL
+        fontes = ["JetBrains Mono", "Segoe UI", "Cascadia Code", "Bahnschrift"]
+        for f in [t.get("fonte") for _, t in PL.temas_barra()] + [atual]:
+            if isinstance(f, str) and f and f not in fontes:
+                fontes.append(f)
+        return fontes
+
     def pagina_plugins(self):
         import orion_plugins as PL
         if getattr(self, "_coleta", None) is not None:          # só a busca das Configurações
             for p in PL.loja():
                 self._coleta.append((p.get("nome", p["id"]), p.get("descricao", "")))
             for _, t in PL.temas_barra():
-                self._coleta.append((f"Tema {t['nome']}", f"Tema da barra para o estilo {t.get('estilo', '')}"))
+                self._coleta.append((f"Tema {t['nome']}", "Tema da barra (serve em qualquer estilo)"))
             self._coleta.append(("Instalar plugin de um arquivo", "Plugin de terceiros (.zip) que não veio da loja."))
             return
         aba = getattr(self, "_aba_plugins", "instalados")
@@ -653,7 +676,16 @@ class PaginasConfig:
             if v != getattr(self, "_aba_plugins", "instalados"):
                 self._aba_plugins = v
                 self.mostrar("plugins")
-        Seletor(topo, [("Instalados", "instalados"), ("Loja", "loja")], aba, trocar, self.acento).pack(side="left")
+        abas = [("Instalados", "instalados"), ("Loja", "loja")]
+        cfg = next((p for p in PL.listar() if aba == f"cfg:{p['id']}" and PL.ativo(p) and PL.configuracoes(p)), None)
+        if aba.startswith("cfg:") and cfg is None:            # plugin desligado/removido: volta para a lista
+            aba = self._aba_plugins = "instalados"
+        if cfg is not None:
+            abas.append((str(cfg.get("nome", cfg["id"])), aba))
+        Seletor(topo, abas, aba, trocar, self.acento).pack(side="left")
+        if cfg is not None:
+            self._pagina_config_plugin(cfg)
+            return
         caixa = tk.Frame(topo, bg=CONTROLE_BORDA, padx=1, pady=1)
         caixa.pack(side="right")
         miolo = tk.Frame(caixa, bg=CAMPO)
@@ -712,10 +744,38 @@ class PaginasConfig:
                                     Botao(par, "Abrir pasta", lambda: (PL.PASTA.mkdir(exist_ok=True),
                                                                        os.startfile(str(PL.PASTA)))).pack(side="left")))
 
+    def _pagina_config_plugin(self, p):
+        """Aba com as opções de um plugin (botão "Configurar" na lista)."""
+        import orion_barra as BARRA
+        import orion_plugins as PL
+        b = BARRA.ler()
+        self.secao(f"Configurações de {p.get('nome', p['id'])}")
+        if p.get("precisa_estilo") and b.get("estilo") != p["precisa_estilo"]:
+            self.linha("aparencia", "Estas opções valem no estilo Dock",
+                       "A barra não está no estilo Dock agora. Ligue para ver as mudanças.",
+                       lambda par: Botao(par, "Usar estilo Dock", lambda: (BARRA.aplicar_preset(p["precisa_estilo"]),
+                                                                          self.salvo("Estilo Dock aplicado"),
+                                                                          self._refazer_plugins()),
+                                         acento=self.acento).pack())
+        for c in PL.configuracoes(p):
+            k = c["chave"]
+            if c.get("opcoes"):
+                ctrl = (lambda par, c=c, k=k: Seletor(par, [(str(r), v) for r, v in c["opcoes"]], b.get(k),
+                                                      lambda v, k=k: self._barra(**{k: v}), self.acento).pack())
+            else:
+                ctrl = (lambda par, k=k: Alternador(par, bool(b.get(k)), lambda v, k=k: self._barra(**{k: v}),
+                                                    self.acento).pack())
+            self.linha(c.get("icone", "aparencia"), c["nome"], c.get("descricao", ""), ctrl)
+
     def _controles_plugin(self, par, p):
         """Instalar (ou Desinstalar) e, se instalado, o interruptor embaixo."""
         import orion_plugins as PL
         if p["instalado"]:
+            if p["ligado"] and PL.configuracoes(p):
+                def abrir_cfg(i=p["id"]):
+                    self._aba_plugins = f"cfg:{i}"
+                    self.mostrar("plugins")
+                Botao(par, "Configurar", abrir_cfg, largura=12).pack(anchor="e", pady=(0, 6))
             if p.get("atualizacao"):
                 Botao(par, f"Atualizar ({p.get('versao_loja')})", lambda: self._atualizar_plugin(p),
                       acento=self.acento, largura=12).pack(anchor="e", pady=(0, 6))
@@ -816,6 +876,7 @@ class PaginasConfig:
         d.resizable(False, False)
         d.transient(self.top)
         d.bind("<Escape>", lambda e: d.destroy())
+        BarraTitulo(d, bg=CARTAO, titulo=p.get("nome", p["id"]), minimizar=False, maximizar=False)
         cab = tk.Canvas(d, width=520, height=104, bg=CARTAO, highlightthickness=0)
         cab.pack(fill="x")
         ret_arredondado(cab, 24, 22, 84, 82, 10, fill=CONTROLE, outline=CONTROLE_BORDA)
@@ -847,6 +908,14 @@ class PaginasConfig:
                                      if p.get("instalado") else "não instalado") + ".")
         tk.Label(d, text="\n\n".join(corpo), bg=CARTAO, fg=TEXTO2, font=UI.fonte(10), justify="left", anchor="w",
                  wraplength=472).pack(fill="x", padx=24, pady=(4, 20))
+        temas = [t for t in p.get("temas_barra") or [] if isinstance(t, dict) and t.get("nome")]
+        if temas:                                   # prévia (aplica só se o plugin estiver instalado e ligado)
+            def escolher(t):
+                if p.get("ligado"):
+                    self._aplicar_tema(t)
+                else:
+                    self.salvo("Instale o plugin para usar este tema.")
+            GradeTemas(d, temas, self.acento, escolher).pack(fill="x", padx=24, pady=(0, 20))
         rodape = tk.Frame(d, bg=FUNDO)
         rodape.pack(fill="x")
 
@@ -868,11 +937,6 @@ class PaginasConfig:
         x = self.top.winfo_rootx() + (self.top.winfo_width() - d.winfo_width()) // 2
         y = self.top.winfo_rooty() + (self.top.winfo_height() - d.winfo_height()) // 3
         d.geometry(f"+{max(0, x)}+{max(0, y)}")
-        try:
-            hwnd = ctypes.windll.user32.GetParent(d.winfo_id())
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(1)), 4)
-        except Exception:
-            pass
         d.focus_force()
 
     def _em_fundo(self, tarefa, fim):

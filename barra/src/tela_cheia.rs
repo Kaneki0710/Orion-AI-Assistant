@@ -12,6 +12,7 @@ impl App {
             unsafe {
                 if cheia {
                     ShowWindow(self.hwnd, SW_HIDE);
+                    self.vidro_dock(None);
                 } else {
                     ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
                     SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);

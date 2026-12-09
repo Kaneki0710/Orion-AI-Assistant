@@ -18,6 +18,7 @@ from pathlib import Path
 AQUI = Path(__file__).resolve().parent
 RAIZ = AQUI.parent                       # pasta do repositório / do Orion
 INCLUIR = ["app", "barra", "ferramentas", "plugins", "Orion.exe", "LEIA-ME.md"]
+OFICIAIS = {"temas_barra", "monitor_sistema"}     # igual a orion_plugins.OFICIAIS
 PULAR = {"__pycache__", "dados", "_versao_antiga", "src", "target", ".cargo", ".ruff_cache"}
 
 
@@ -33,7 +34,11 @@ def arquivos():
             yield p
         elif p.is_dir():
             for f in sorted(p.rglob("*")):
-                if f.is_file() and not (PULAR & set(f.relative_to(RAIZ).parts)) and f.suffix not in (".pyc", ".log") and not f.name.endswith("_novo.exe"):
+                partes = f.relative_to(RAIZ).parts
+                # plugins: só os que vêm com o Orion (os da loja instalados aqui não vão no instalador)
+                if partes[0] == "plugins" and len(partes) > 2 and partes[1] not in OFICIAIS:
+                    continue
+                if f.is_file() and not (PULAR & set(partes)) and f.suffix not in (".pyc", ".log") and not f.name.endswith("_novo.exe"):
                     yield f
         else:
             sys.exit(f"Faltando: {p}")

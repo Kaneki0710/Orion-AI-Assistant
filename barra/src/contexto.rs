@@ -80,6 +80,7 @@ struct Menu {
     nivel: usize,
     base: Vec<u32>,
     ultimo_quadro: Instant,
+    vidro: crate::desenho::Vidro,
 }
 
 thread_local! {
@@ -146,14 +147,14 @@ fn atualizar_vivo() {
 
 /// Mostra o menu no ponto (x, y da tela) e espera a escolha. Devolve 0 se fechou sem escolher.
 pub fn mostrar(dono: HWND, itens: Vec<Item>, x: i32, y: i32, estilo: Estilo) -> usize {
-    if itens.is_empty() {
+    if itens.is_empty() || acabou_de_fechar_aqui() {
         return 0;
     }
     ESTILO.with(|e| *e.borrow_mut() = Some(estilo));
     ESCOLHA.with(|e| *e.borrow_mut() = None);
     FIM.with(|f| *f.borrow_mut() = false);
     unsafe {
-        let ui = w("Segoe UI");
+        let ui = w(&crate::desenho::fonte_ui());
         let mut face = w("Segoe Fluent Icons");
         // sem a fonte do Windows 11, usa a do Windows 10
         {
@@ -257,7 +258,7 @@ fn abrir_nivel(itens: Vec<Item>, x: i32, y: i32, nivel: usize, lado: Option<RECT
         let n = itens.len();
         PILHA.with(|p| p.borrow_mut().push(Menu { hwnd, itens, areas, hover: None, hover_anim: vec![0.0; n], abriu: Instant::now(),
                                                 pos: (px0, py0), tam: (larg, alt), filho: None, nivel, base: vec![],
-                                                ultimo_quadro: Instant::now() }));
+                                                ultimo_quadro: Instant::now(), vidro: Default::default() }));
         desenhar(hwnd);
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         if nivel == 0 {
@@ -333,7 +334,7 @@ fn desenhar(hwnd: HWND) {
                 let a = 0.035 * (1.0 - s as f32 / SOMBRA as f32).powi(2) * 3.0;
                 t.caixa(x0 - s as f32 * 0.6, y0 - s as f32 * 0.3, x1 + s as f32 * 0.6, y1 + s as f32 * 0.9, raio + s as f32, 0, a);
             }
-            t.caixa(x0, y0, x1, y1, raio, fundo, 0.98);
+            t.caixa(x0, y0, x1, y1, raio, fundo, crate::desenho::opac_paineis());
             t.contorno(x0, y0, x1, y1, raio, crate::misturar(fundo, 0xffffff, 0.14), 1.0);
             m.base = t.pixels().to_vec();
         } else {
@@ -398,6 +399,13 @@ fn desenhar(hwnd: HWND) {
     });
     let (t, x, y, a) = pronto;
     t.mostrar(hwnd, x, y, a);
+    // tema com vidro: desfoque atrás do fundo do menu (fora da lista emprestada, igual ao mostrar)
+    let (larg, alt) = (t.w, t.h);
+    PILHA.with(|p| {
+        if let Some(m) = p.borrow_mut().get_mut(i) {
+            m.vidro.painel(hwnd, x + SOMBRA, y + SOMBRA, larg - 2 * SOMBRA, alt - 2 * SOMBRA, px(8.0));
+        }
+    });
 }
 
 fn item_em(hwnd: HWND, x: i32, y: i32) -> Option<usize> {
@@ -617,8 +625,24 @@ fn fechar_sub_fora(x: i32, y: i32) {
 
 /// Clique fora do menu fecha (o menu não pega o mouse do resto da tela).
 pub fn clique_fora(x: i32, y: i32) {
-    let dentro = PILHA.with(|p| p.borrow().iter().any(|m| x >= m.pos.0 && x < m.pos.0 + m.tam.0 && y >= m.pos.1 && y < m.pos.1 + m.tam.1));
+    // só o corpo do menu conta (a sombra em volta é transparente: o clique ali vai para o botão embaixo)
+    let dentro = PILHA.with(|p| p.borrow().iter().any(|m| x >= m.pos.0 + SOMBRA && x < m.pos.0 + m.tam.0 - SOMBRA
+                                                         && y >= m.pos.1 + SOMBRA && y < m.pos.1 + m.tam.1 - SOMBRA));
     if !dentro {
+        FECHOU_FORA.with(|f| *f.borrow_mut() = Some((Instant::now(), x, y)));
         terminar(None);
     }
+}
+
+thread_local! {
+    // último clique fora que fechou o menu: se esse clique foi no botão que abre o menu, ele não reabre
+    static FECHOU_FORA: RefCell<Option<(Instant, i32, i32)>> = const { RefCell::new(None) };
+}
+
+/// O menu acabou de ser fechado por um clique neste mesmo lugar (= clicar de novo no botão fecha).
+fn acabou_de_fechar_aqui() -> bool {
+    let mut p = POINT { x: 0, y: 0 };
+    unsafe { GetCursorPos(&mut p) };
+    FECHOU_FORA.with(|f| f.borrow_mut().take())
+        .is_some_and(|(t, x, y)| t.elapsed().as_millis() < 600 && (p.x - x).abs() < 12 && (p.y - y).abs() < 12)
 }

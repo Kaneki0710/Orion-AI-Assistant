@@ -336,6 +336,8 @@ class GradeTemas(tk.Canvas):
         self.temas, self.acento, self.ao_escolher = temas, acento, ao_escolher
         self.caixas, self.passando, self._cols = [], None, None
         self.atual = self._em_uso()
+        import orion_barra as BARRA
+        self.estilo_atual = BARRA.ler().get("estilo")       # a miniatura mostra o tema no seu estilo
         self.bind("<Configure>", lambda e: self._desenhar())
         self.bind("<Motion>", lambda e: self._passar(self._em(e.x, e.y)))
         self.bind("<Leave>", lambda e: self._passar(None))
@@ -345,7 +347,7 @@ class GradeTemas(tk.Canvas):
         import orion_barra as BARRA
         b = BARRA.ler()
         for i, t in enumerate(self.temas):
-            if t.get("cor_fundo") == b.get("cor_fundo") and t.get("estilo") == b.get("estilo"):
+            if t.get("cor_fundo") == b.get("cor_fundo") and t.get("cor_destaque") == b.get("cor_destaque"):
                 return i
         return None
 
@@ -392,29 +394,37 @@ class GradeTemas(tk.Canvas):
             # miniatura: "papel de parede" e a barra com as cores do tema
             px0, py0, px1, py1 = x0 + 10, y0 + 10, x1 - 10, y0 + 58
             ret_arredondado(self, px0, py0, px1, py1, 6, fill="#2a3550", outline="")
+            # manchas no "papel de parede": deixam ver a transparência da barra
+            self.create_oval(px0 + 14, py0 + 8, px0 + 70, py1 - 2, fill="#4b6fb0", outline="")
+            self.create_oval(px1 - 66, py0 + 14, px1 - 16, py1 - 4, fill="#b0607e", outline="")
             fundo = t.get("cor_fundo", "#101010")
             op = max(0.0, min(1.0, t.get("opacidade", 255) / 255))
-            cor_barra = orion_tema.mistura("#2a3550", fundo, 0.35 + 0.65 * op)
+            vidro = t.get("efeito_vidro")
+            cor_barra = orion_tema.mistura("#2a3550", fundo, (0.2 if vidro else 0.35) + 0.65 * op)
+            pont = "gray50" if op < 0.5 else ""      # barra quase transparente: deixa o fundo aparecer
             destaque = t.get("cor_destaque", self.acento)
-            estilo = t.get("estilo", "win10")
+            estilo = self.estilo_atual or t.get("estilo", "win10")
             n, tam = 5, 9
             if estilo == "dock":
                 bw = n * (tam + 5) + 10
                 bx0 = (px0 + px1) / 2 - bw / 2
-                ret_arredondado(self, bx0, py1 - 22, bx0 + bw, py1 - 5, 6, fill=cor_barra, outline="")
+                ret_arredondado(self, bx0, py1 - 22, bx0 + bw, py1 - 5, 6, fill=cor_barra, outline="", stipple=pont)
                 ix, iy = bx0 + 7, py1 - 18
             else:
-                self.create_rectangle(px0, py1 - 16, px1, py1, fill=cor_barra, outline="")
+                self.create_rectangle(px0, py1 - 16, px1, py1, fill=cor_barra, outline="", stipple=pont)
+                if vidro or t.get("linha_topo"):
+                    self.create_line(px0, py1 - 16, px1, py1 - 16, fill=orion_tema.mistura(cor_barra, "#ffffff", 0.35))
                 ix = ((px0 + px1) / 2 - n * (tam + 5) / 2) if estilo == "win11" else px0 + 8
                 iy = py1 - 12.5
             for k in range(n):
                 cx = ix + k * (tam + 5)
-                c = destaque if k == 0 else "#cfd6e4"
+                c = destaque if k == 0 else t.get("cor_texto", "#cfd6e4")
                 self.create_rectangle(cx, iy, cx + tam, iy + tam, fill=c, outline="")
                 if k in (1, 2):
                     self.create_rectangle(cx + 2, iy + tam + 1.5, cx + tam - 2, iy + tam + 3, fill=destaque, outline="")
             self.create_text(x0 + 12, y0 + 64, text=t["nome"], anchor="nw", font=UI.fonte(10, "bold"), fill=TEXTO)
-            self.create_text(x0 + 12, y0 + 85, text=nomes_estilo.get(estilo, estilo), anchor="nw", font=UI.fonte(8),
+            sub = nomes_estilo.get(estilo, estilo) + (f"  ·  {t['fonte']}" if t.get("fonte") else "")
+            self.create_text(x0 + 12, y0 + 85, text=sub, anchor="nw", font=UI.fonte(8),
                              fill=TEXTO3)
             if sel:
                 self.create_text(x1 - 14, y0 + 79, text="\ue73e", font=UI.icone(10), fill=self.acento)
@@ -717,6 +727,156 @@ ICONES = {"geral": "", "voz": "", "escuta": "", "aparencia": "",
 
 
 # ============================================================
+#  BARRA DE TÍTULO INTEGRADA (estilo navegador / Windows 11)
+# ============================================================
+# O Windows continua dono da janela (Snap, sombra, Win+setas, arrastar até a borda): só tiramos a faixa
+# da barra de título no WM_NCCALCSIZE e desenhamos o topo e os botões no tema do Orion.
+_WM_NCCALCSIZE = 0x0083
+_SUBCLASSPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t,
+                                   ctypes.c_ssize_t, ctypes.c_size_t, ctypes.c_size_t)
+
+
+class _RECT(ctypes.Structure):
+    _fields_ = [("l", ctypes.c_long), ("t", ctypes.c_long), ("r", ctypes.c_long), ("b", ctypes.c_long)]
+
+
+class _WINDOWPOS(ctypes.Structure):
+    _fields_ = [("hwnd", ctypes.c_void_p), ("depois", ctypes.c_void_p), ("x", ctypes.c_int), ("y", ctypes.c_int),
+                ("cx", ctypes.c_int), ("cy", ctypes.c_int), ("flags", ctypes.c_uint)]
+
+
+def _sem_barra_do_windows(top):
+    """Tira a barra de título do Windows mantendo as bordas de redimensionar, Snap e a sombra."""
+    u, cc = ctypes.windll.user32, ctypes.windll.comctl32
+    cc.DefSubclassProc.argtypes = (ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t)
+    cc.DefSubclassProc.restype = ctypes.c_ssize_t
+    cc.SetWindowSubclass.argtypes = (ctypes.c_void_p, _SUBCLASSPROC, ctypes.c_size_t, ctypes.c_size_t)
+    u.IsZoomed.argtypes = (ctypes.c_void_p,)
+    hwnd = u.GetParent(top.winfo_id())
+    fixo = not any(top.resizable())
+    sobra = [0]
+
+    def proc(h, msg, wp, lp, _id, _dado):
+        if msg == _WM_NCCALCSIZE and wp:
+            r = _RECT.from_address(lp)
+            topo, esq = r.t, r.l
+            res = cc.DefSubclassProc(h, msg, wp, lp)
+            # maximizada, a janela passa da tela pela espessura da borda: desconta isso em cima também
+            r.t = topo + (r.l - esq if u.IsZoomed(h) else 0)
+            return res
+        if msg == 0x0046 and fixo:                                           # WINDOWPOSCHANGING
+            # janela de tamanho fixo: o Tk soma a barra do Windows no tamanho; tira essa sobra de baixo
+            wp_ = _WINDOWPOS.from_address(lp)
+            if not wp_.flags & 0x0001:                                       # SWP_NOSIZE
+                wp_.cy -= sobra[0]
+        return cc.DefSubclassProc(h, msg, wp, lp)
+
+    top._proc_titulo = _SUBCLASSPROC(proc)       # guardado: o Windows chama enquanto a janela existir
+    # quanto o Tk soma em cima (barra + borda do Windows), que agora não existe mais
+    r = _RECT()
+    u.AdjustWindowRectEx(ctypes.byref(r), u.GetWindowLongW(hwnd, -16), 0, u.GetWindowLongW(hwnd, -20))
+    sobra[0] = -r.t
+    cc.SetWindowSubclass(hwnd, top._proc_titulo, 0x0E10, 0)
+    ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(1)), 4)
+    u.GetWindowRect(hwnd, ctypes.byref(r))
+    # FRAMECHANGED; na janela fixa manda o tamanho atual de novo para o WINDOWPOSCHANGING tirar a sobra
+    u.SetWindowPos(hwnd, 0, 0, 0, r.r - r.l, r.b - r.t, 0x0002 | 0x0004 | 0x0010 | 0x0020 | (0 if fixo else 0x0001))
+    return hwnd
+
+
+class BarraTitulo(tk.Canvas):
+    """Topo da janela desenhado pelo Orion: título, arrastar, duplo clique maximiza, botões do Windows.
+    Crie logo depois do Toplevel (antes de empacotar o resto) para ela ficar em cima."""
+    ALT, LARG = 32, 46
+
+    def __init__(self, top, bg=FUNDO, titulo="", minimizar=True, maximizar=True):
+        super().__init__(top, height=self.ALT, bg=bg, highlightthickness=0, bd=0)
+        self.top, self.bg = top, bg
+        self.pack(side="top", fill="x")
+        self.botoes = (["min"] if minimizar else []) + (["max"] if maximizar else []) + ["fechar"]
+        self._sobre = None
+        self._texto = self.create_text(14, self.ALT // 2, text=titulo, anchor="w", fill=TEXTO3, font=UI.fonte(9))
+        self.hwnd = None
+        top.update_idletasks()
+        self._instalar()
+        # o Tk recria a moldura (outra janela do Windows) ao mudar transient/resizable ou ao mostrar a janela
+        top.bind("<Map>", lambda e: e.widget is top and self._instalar(), add="+")
+        self.bind("<Configure>", lambda e: self._desenhar())
+        top.bind("<Configure>", lambda e: e.widget is top and self._desenhar(), add="+")
+        self.bind("<Motion>", lambda e: self._passar(self._botao_em(e.x)))
+        self.bind("<Leave>", lambda e: self._passar(None))
+        self.bind("<ButtonPress-1>", self._apertar)
+        self.bind("<ButtonRelease-1>", self._soltar)
+        self.bind("<Double-Button-1>", lambda e: self._botao_em(e.x) is None and self._alternar())
+        self.bind("<ButtonRelease-3>", self._menu_sistema)
+
+    def _instalar(self):
+        try:
+            if ctypes.windll.user32.GetParent(self.top.winfo_id()) != self.hwnd:
+                self.hwnd = _sem_barra_do_windows(self.top)
+        except Exception:
+            pass
+
+    def titulo(self, texto):
+        self.itemconfigure(self._texto, text=texto)
+
+    def _botao_em(self, x):
+        i = (self.winfo_width() - x) // self.LARG
+        return self.botoes[len(self.botoes) - 1 - i] if 0 <= i < len(self.botoes) and x < self.winfo_width() else None
+
+    def _desenhar(self):
+        self.delete("bt")
+        w, zoom = self.winfo_width(), self.top.state() == "zoomed"
+        glifo = {"min": "", "max": "" if zoom else "", "fechar": ""}
+        for i, b in enumerate(reversed(self.botoes)):
+            x1 = w - i * self.LARG
+            if b == self._sobre:
+                cor = "#c42b1c" if b == "fechar" else orion_tema.mistura(self.bg, "#ffffff", 0.08)
+                self.create_rectangle(x1 - self.LARG, 0, x1, self.ALT, fill=cor, outline="", tags="bt")
+            self.create_text(x1 - self.LARG / 2, self.ALT / 2, text=glifo[b], font=(UI.icones, 8),
+                             fill="#ffffff" if b == self._sobre else TEXTO2, tags="bt")
+
+    def _passar(self, b):
+        if b != self._sobre:
+            self._sobre = b
+            self._desenhar()
+
+    def _apertar(self, e):
+        self._apertado = self._botao_em(e.x)
+        if self._apertado is None and self.hwnd:
+            # o próprio Windows arrasta: Snap, Aero Shake e mover entre monitores continuam funcionando
+            ctypes.windll.user32.ReleaseCapture()
+            ctypes.windll.user32.SendMessageW(self.hwnd, 0x00A1, 2, 0)      # WM_NCLBUTTONDOWN, HTCAPTION
+
+    def _soltar(self, e):
+        b = self._botao_em(e.x)
+        if b is None or b != getattr(self, "_apertado", None):
+            return
+        if b == "fechar":
+            # SC_CLOSE: passa pelo WM_DELETE_WINDOW da janela, igual ao X do Windows
+            ctypes.windll.user32.PostMessageW(self.hwnd, 0x0112, 0xF060, 0) if self.hwnd else self.top.destroy()
+        elif b == "min":
+            self.top.iconify()
+        else:
+            self._alternar()
+
+    def _alternar(self):
+        if "max" in self.botoes:
+            self.top.state("normal" if self.top.state() == "zoomed" else "zoomed")
+
+    def _menu_sistema(self, e):
+        if not self.hwnd or self._botao_em(e.x):
+            return
+        u = ctypes.windll.user32
+        u.GetSystemMenu.restype = ctypes.c_void_p
+        u.TrackPopupMenu.argtypes = (ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                     ctypes.c_void_p, ctypes.c_void_p)
+        cmd = u.TrackPopupMenu(u.GetSystemMenu(self.hwnd, 0), 0x0100, e.x_root, e.y_root, 0, self.hwnd, None)
+        if cmd:
+            u.PostMessageW(self.hwnd, 0x0112, cmd, 0)
+
+
+# ============================================================
 #  DIÁLOGO DE CONFIRMAÇÃO (estilo Windows 11)
 # ============================================================
 def confirmar(pai, titulo, texto, so_ok=False, acento="#8fd3ff", sim="Sim, liberar"):
@@ -725,6 +885,7 @@ def confirmar(pai, titulo, texto, so_ok=False, acento="#8fd3ff", sim="Sim, liber
     d.configure(bg=CARTAO)
     d.resizable(False, False)
     d.transient(pai)
+    BarraTitulo(d, bg=CARTAO, titulo="Orion", minimizar=False, maximizar=False)
     d.grab_set()
     resultado = {"ok": False}
     tk.Label(d, text=titulo, bg=CARTAO, fg=TEXTO, font=UI.fonte(14, "bold"), anchor="w").pack(
@@ -747,10 +908,5 @@ def confirmar(pai, titulo, texto, so_ok=False, acento="#8fd3ff", sim="Sim, liber
     x = pai.winfo_rootx() + (pai.winfo_width() - d.winfo_width()) // 2
     y = pai.winfo_rooty() + (pai.winfo_height() - d.winfo_height()) // 3
     d.geometry(f"+{max(0, x)}+{max(0, y)}")
-    try:
-        hwnd = ctypes.windll.user32.GetParent(d.winfo_id())
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(1)), 4)
-    except Exception:
-        pass
     d.wait_window()
     return resultado["ok"]

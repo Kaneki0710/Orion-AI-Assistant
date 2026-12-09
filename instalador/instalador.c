@@ -408,7 +408,7 @@ static int desinstalar(void) {
 #define C_OK        0xFF4ADE80
 #define C_AVISO     0xFFE8B04A
 
-enum { A_ALTERAR, A_DESK, A_INICIO, A_ABRIR, A_CANCELAR, A_INSTALAR, A_ABRIR_ORION, A_FECHAR, N_ALVOS };
+enum { A_ALTERAR, A_DESK, A_INICIO, A_ABRIR, A_CANCELAR, A_INSTALAR, A_ABRIR_ORION, A_FECHAR, A_JAN_MIN, A_JAN_X, N_ALVOS };
 static RECT alvo[N_ALVOS];
 static int alvo_ativo[N_ALVOS];
 static int hover = -1;
@@ -515,6 +515,27 @@ static void interruptor(GpGraphics *g, int id, int x, int y, int ligado, const w
     def_alvo(id, x, y - 4, 560, 30, !g_ocupado);
 }
 
+// minimizar e fechar no canto, no lugar da barra de título do Windows (estilo Windows 11)
+#define BJ_L 46
+#define BJ_A 32
+static void botoes_janela(GpGraphics *g) {
+    int ids[2] = { A_JAN_MIN, A_JAN_X };
+    for (int i = 0; i < 2; i++) {
+        int x = LARG - BJ_L * (2 - i), id = ids[i];
+        if (hover == id) encher(g, P(x), 0, P(BJ_L), P(BJ_A), 0, id == A_JAN_X ? 0xFFC42B1C : 0x1FFFFFFF);
+        GpPen *c = NULL;
+        GdipCreatePen1(hover == id ? 0xFFFFFFFF : C_TEXTO2, P(1), UnitPixel, &c);
+        float cx = P(x + BJ_L / 2.0f), cy = P(BJ_A / 2.0f), m = P(5);
+        if (id == A_JAN_MIN) GdipDrawLine(g, c, cx - m, cy, cx + m, cy);
+        else {
+            GdipDrawLine(g, c, cx - m, cy - m, cx + m, cy + m);
+            GdipDrawLine(g, c, cx - m, cy + m, cx + m, cy - m);
+        }
+        GdipDeletePen(c);
+        def_alvo(id, x, 0, BJ_L, BJ_A, 1);
+    }
+}
+
 static void desenhar(HDC dc, int W, int H) {
     GpGraphics *g = NULL;
     GdipCreateFromHDC(dc, &g);
@@ -534,6 +555,7 @@ static void desenhar(HDC dc, int W, int H) {
     // selo da versão
     encher(g, P(36), P(126), P(112), P(24), P(12), 0x3A8FD3FF);
     texto(g, L"v" VERSAO, 36, 126, 112, 24, 12, 1, C_ACENTO, 1, 0);
+    botoes_janela(g);
 
     if (!g_fim) {
         // pasta
@@ -641,11 +663,32 @@ static void clicar(int id) {
     case A_INSTALAR: instalar(); break;
     case A_ABRIR_ORION: ShellExecuteW(NULL, L"open", g_exe, NULL, g_dirpasta, SW_SHOWNORMAL); DestroyWindow(hJan); break;
     case A_FECHAR: DestroyWindow(hJan); break;
+    case A_JAN_MIN: ShowWindow(hJan, SW_MINIMIZE); break;
+    case A_JAN_X: SendMessageW(hJan, WM_CLOSE, 0, 0); break;      // WM_CLOSE: não fecha no meio da instalação
     }
 }
 
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
+    case WM_NCCALCSIZE:
+        if (w) {
+            // tira só a barra de título do Windows: a borda, a sombra e o arrastar continuam dele
+            RECT *r = (RECT *)l;
+            LONG topo = r->top;
+            LRESULT res = DefWindowProcW(h, m, w, l);
+            r->top = topo;
+            return res;
+        }
+        break;
+    case WM_NCHITTEST: {
+        LRESULT res = DefWindowProcW(h, m, w, l);
+        if (res != HTCLIENT) return res;
+        POINT p = { (short)LOWORD(l), (short)HIWORD(l) };
+        ScreenToClient(h, &p);
+        // faixa de cima (fora dos botões) = barra de título: arrastar, Snap e menu do clique direito
+        if (p.y < S(BJ_A) && p.x < S(LARG - 2 * BJ_L)) return HTCAPTION;
+        return HTCLIENT;
+    }
     case WM_ERASEBKGND:
         return 1;                                    // tudo é pintado no WM_PAINT (sem piscar)
     case WM_PAINT: {
@@ -772,11 +815,12 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE hp, PWSTR cmd, int show) {
     RECT r = { 0, 0, S(LARG), S(ALT) };
     DWORD estilo = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRect(&r, estilo, FALSE);
-    int lw = r.right - r.left, lh = r.bottom - r.top;
+    int lw = r.right - r.left, lh = r.bottom;      // sem a barra de título em cima (WM_NCCALCSIZE)
     hJan = CreateWindowExW(0, wc.lpszClassName, atualizacao ? L"Atualizar " NOME : L"Instalar " NOME, estilo,
                            (GetSystemMetrics(SM_CXSCREEN) - lw) / 2, (GetSystemMetrics(SM_CYSCREEN) - lh) / 3,
                            lw, lh, NULL, NULL, hi, NULL);
     barra_escura(hJan);
+    SetWindowPos(hJan, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
     ShowWindow(hJan, SW_SHOWNORMAL);
     UpdateWindow(hJan);
     MSG msg;

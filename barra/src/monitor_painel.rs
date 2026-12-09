@@ -43,6 +43,7 @@ struct Painel {
     areas: Vec<(Item, RECT)>,
     base: Vec<u32>,
     tela: Option<Tela>,
+    vidro: crate::desenho::Vidro,
     animando: bool,
 }
 
@@ -109,8 +110,8 @@ pub fn alternar(barra: &RECT, direita: i32, esc: f32, cores: Cores, face_icones:
             return;
         }
         let face = w(face_icones);
-        let ui = w("Segoe UI");
-        let semi = w("Segoe UI Semibold");
+        let ui = w(&crate::desenho::fonte_ui());
+        let semi = w(&crate::desenho::fonte_ui());
         let q = ANTIALIASED_QUALITY as u32;
         let px = |v: f32| (v * esc) as i32;
         let p = Painel {
@@ -130,6 +131,7 @@ pub fn alternar(barra: &RECT, direita: i32, esc: f32, cores: Cores, face_icones:
             areas: vec![],
             base: vec![],
             tela: None,
+            vidro: Default::default(),
             animando: false,
         };
         PAINEL.with(|c| *c.borrow_mut() = Some(p));
@@ -223,7 +225,7 @@ impl Painel {
                 let a = 0.1 * (1.0 - s as f32 / SOMBRA as f32).powi(2);
                 t.caixa(x0 - s as f32 * 0.5, y0 - s as f32 * 0.2, x1 + s as f32 * 0.5, y1 + s as f32 * 0.8, raio + s as f32, 0, a);
             }
-            t.caixa(x0, y0, x1, y1, raio, fundo, 0.985);
+            t.caixa(x0, y0, x1, y1, raio, fundo, crate::desenho::opac_paineis());
             t.contorno(x0, y0, x1, y1, raio, misturar(fundo, 0xffffff, 0.13), 1.0);
             self.base = t.pixels().to_vec();
         } else {
@@ -320,6 +322,8 @@ impl Painel {
                 t.texto(&valor, self.fonte, RECT { left: x, top: y, right: x + lw - self.px(6.0), bottom: y + lh }, 2, cor, 1.0);
             }
         }
+        self.vidro.painel(self.hwnd, self.pos.0 + SOMBRA, self.pos.1 + desloc + SOMBRA, self.tam.0 - 2 * SOMBRA,
+                          self.tam.1 - 2 * SOMBRA, raio as i32);
         t.mostrar(self.hwnd, self.pos.0, self.pos.1 + desloc, alfa);
         self.tela = Some(t);
     }

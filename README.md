@@ -5,7 +5,7 @@
 **Assistente de voz para Windows, em português, no estilo Jarvis.**<br>
 Você diz **"Hey Orion"**, uma galáxia aparece acima da barra de tarefas e ele faz o que você pedir no seu PC.
 
-![Versão](https://img.shields.io/badge/versão-0.7.0--beta-8fd3ff?style=flat-square)
+![Versão](https://img.shields.io/badge/versão-0.8.0--beta-8fd3ff?style=flat-square)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?style=flat-square&logo=windows&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3-3776ab?style=flat-square&logo=python&logoColor=white)
 ![IA grátis](https://img.shields.io/badge/IA-grátis%20(Groq)-f55036?style=flat-square)
@@ -17,7 +17,7 @@ Você diz **"Hey Orion"**, uma galáxia aparece acima da barra de tarefas e ele 
 </div>
 
 > [!NOTE]
-> **Versão Beta (0.7.0-beta):** em testes, pode ter bugs. Veja o que mudou no [CHANGELOG](CHANGELOG.md).
+> **Versão Beta (0.8.0-beta):** em testes, pode ter bugs. Veja o que mudou no [CHANGELOG](CHANGELOG.md).
 
 ---
 
