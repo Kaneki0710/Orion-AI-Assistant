@@ -317,7 +317,7 @@ class Configuracoes(PaginasConfig):
         for t in (getattr(self, "_t_aviso", None), self._t_busca):
             if t:
                 self.top.after_cancel(t)
-        pagina = pagina or (self.atual if self.atual in dict(self.paginas) else "geral")
+        pagina = pagina or (self.atual if str(self.atual).partition("/")[0] in dict(self.paginas) else "geral")
         _janela = Configuracoes(self.app, self.E, pagina, top=self.top)
         return _janela
 
@@ -404,15 +404,30 @@ class Configuracoes(PaginasConfig):
             for f, _ in self._cache.values():
                 f.destroy()
             self._cache.clear()
+        pai, _, sub = chave.partition("/")
+        subs = {s[0]: s for s in self.SUBPAGINAS.get(pai, [])}
+        if sub and sub not in subs:
+            chave, sub = pai, ""
         recriar = chave == self.atual or chave not in self._cache
         self.atual = chave
-        self.nav.selecionar(chave)
+        self.nav.selecionar(pai)
         velho = None
         if recriar:
             velho = self._cache.pop(chave, None)
             frame = self._nova_pagina()
             self.conteudo, self._linhas, self._painel = frame, {}, None
-            getattr(self, f"pagina_{chave}")()
+            self._pular = False
+            if sub:
+                # subpágina: a mesma pagina_* de sempre, mas só com as seções dela
+                self._filtro = set(subs[sub][4])
+                try:
+                    getattr(self, f"pagina_{pai}")()
+                finally:
+                    self._filtro, self._pular = None, False
+            elif subs:
+                self._pagina_categoria(pai)
+            else:
+                getattr(self, f"pagina_{pai}")()
             self._posicionar(frame)
             self._cache[chave] = (frame, self._linhas)
         frame, self._linhas = self._cache[chave]
@@ -422,13 +437,44 @@ class Configuracoes(PaginasConfig):
             velho[0].destroy()
         frame.pack(fill="x")
         self.rolagem.yview_moveto(0)
-        self._trocar_titulo(dict(self.paginas)[chave], self.subtitulos.get(chave, ""))
+        if sub:
+            self._trocar_titulo(f"{dict(self.paginas)[pai]}  ›  {subs[sub][1]}", subs[sub][2], voltar=pai)
+        else:
+            self._trocar_titulo(dict(self.paginas)[pai], self.subtitulos.get(pai, ""))
 
-    def _trocar_titulo(self, titulo, sub):
-        """O título da página entra deslizando e acendendo."""
+    def _pagina_categoria(self, pai):
+        """Página de categoria (como no Windows 11): um cartão por subpágina; a linha inteira é clicável."""
+        painel = PainelLinhas(self.conteudo)
+        self.bloco(painel, True)
+        alvos = []
+        for sid, titulo, desc, icone, _secoes in self.SUBPAGINAS[pai]:
+            r = painel.adicionar(titulo, desc)
+            destino = f"{pai}/{sid}"
+            seta = tk.Label(r["ctrl"], text="\ue76c", bg=CARTAO, fg=TEXTO3, font=UI.icone(11), cursor="hand2")
+            seta.pack(side="left", padx=(0, 4))
+            seta.bind("<Button-1>", lambda e, d=destino: self.mostrar(d))
+            alvos.append((r, destino))
+            self._linhas.setdefault(titulo, (painel, r))
+
+        def em(y):
+            return next((d for r, d in alvos if r["y0"] <= y < r["y1"]), None)
+        painel.bind("<Motion>", lambda e: painel.configure(cursor="hand2" if em(e.y) else ""))
+        painel.bind("<Leave>", lambda e: painel.configure(cursor=""))
+        painel.bind("<Button-1>", lambda e: (lambda d: d and self.mostrar(d))(em(e.y)))
+
+    def _trocar_titulo(self, titulo, sub, voltar=None):
+        """O título da página entra deslizando e acendendo. `voltar`: clicar no título volta para essa página
+        (o caminho "Barra de tarefas  ›  Menu Iniciar" do Windows 11)."""
         c = self.cabecalho
         c.itemconfigure(self.titulo, text=titulo)
         c.itemconfigure(self.subtitulo, text=sub)
+        for ev in ("<Button-1>", "<Enter>", "<Leave>"):
+            c.tag_unbind(self.titulo, ev)
+        c.configure(cursor="")
+        if voltar:
+            c.tag_bind(self.titulo, "<Button-1>", lambda e: self.mostrar(voltar))
+            c.tag_bind(self.titulo, "<Enter>", lambda e: c.configure(cursor="hand2"))
+            c.tag_bind(self.titulo, "<Leave>", lambda e: c.configure(cursor=""))
 
         def passo(k):
             d = 14 * (1 - k)
@@ -494,7 +540,14 @@ class Configuracoes(PaginasConfig):
         """Cartão da seção (ícone, título e subtítulo); as linhas seguintes entram nele."""
         if getattr(self, "_coleta", None) is not None:
             self._painel = None
+            self._sec_coleta = texto
             return None
+        # subpágina: as seções que não são dela ficam de fora (com as linhas delas)
+        self._pular = getattr(self, "_filtro", None) is not None and texto not in self._filtro
+        if self._pular:
+            self._painel = None
+            return None
+        largo = largo or getattr(self, "_filtro", None) is not None      # subpágina: seções de ponta a ponta
         ic, sb = self.SECOES.get(texto, (None, None))
         self._painel = PainelLinhas(self.conteudo, icone or ic or "geral", texto, sub if sub is not None else sb,
                                     self.acento)
@@ -523,7 +576,9 @@ class Configuracoes(PaginasConfig):
         (`icone` ficou só por compatibilidade: as linhas não levam ícone, o cartão leva.)"""
         if getattr(self, "_coleta", None) is not None:
             if titulo:
-                self._coleta.append((titulo, descricao or ""))
+                self._coleta.append((titulo, descricao or "", getattr(self, "_sec_coleta", None)))
+            return None
+        if getattr(self, "_pular", False):
             return None
         painel = self._painel_atual()
         r = painel.adicionar(titulo, descricao, cheio=cheio)
@@ -552,7 +607,9 @@ class Configuracoes(PaginasConfig):
                 pass
             finally:
                 self.conteudo.destroy()
-            indice += [(chave, nome, t, d) for t, d in self._coleta]
+            # cada opção aponta para a subpágina que tem a seção dela (a busca abre direto lá)
+            sub_de = {s: f"{chave}/{sid}" for sid, *_r, secoes in self.SUBPAGINAS.get(chave, []) for s in secoes}
+            indice += [(sub_de.get(sec, chave), nome, t, d) for t, d, *sec in self._coleta for sec in [sec[0] if sec else None]]
         self._coleta = None
         self.conteudo, self._linhas = real, linhas
         self._painel = None
@@ -598,7 +655,10 @@ class Configuracoes(PaginasConfig):
         pagina_atual = None
         for chave, nome, titulo, desc in achados:
             if chave != pagina_atual:
-                self.secao(nome, icone=chave, sub=self.subtitulos.get(chave, ""), largo=True)
+                pai, _, sub = chave.partition("/")
+                info = {s[0]: s for s in self.SUBPAGINAS.get(pai, [])}.get(sub)
+                self.secao(f"{nome}  ›  {info[1]}" if info else nome, icone=info[3] if info else pai,
+                           sub=info[2] if info else self.subtitulos.get(pai, ""), largo=True)
                 pagina_atual = chave
             self.linha("", titulo, desc or None,
                        lambda p, c=chave, t=titulo: Botao(p, "Abrir", lambda: self._ir(c, t)).pack())

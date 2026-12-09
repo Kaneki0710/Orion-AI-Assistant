@@ -599,6 +599,66 @@ class GradeTemas(tk.Canvas):
                 self.create_text(x1 - 14, y0 + 79, text="\ue73e", font=UI.icone(10), fill=self.acento)
 
 
+class GradeImagens(tk.Canvas):
+    """Escolha por miniaturas (formatos do Iniciar, estilos da barra): um Canvas só, a escolhida com a borda acesa.
+    `opcoes` = [(valor, nome, imagem PIL)]; clicar chama `ao_escolher(valor)`."""
+
+    LARG, ESPACO = 196, 12
+
+    def __init__(self, pai, opcoes, atual, acento, ao_escolher):
+        super().__init__(pai, bg=pai["bg"], highlightthickness=0, height=150, cursor="hand2")
+        from PIL import ImageTk
+        self.opcoes, self.atual, self.acento, self.ao_escolher = opcoes, atual, acento, ao_escolher
+        self.fotos = [ImageTk.PhotoImage(img) for _, _, img in opcoes]      # guardadas: o Tk não segura referência
+        self.alt_img = opcoes[0][2].height if opcoes else 100
+        self.caixas, self.passando = [], None
+        self.bind("<Configure>", lambda e: self._desenhar())
+        self.bind("<Motion>", lambda e: self._passar(self._em(e.x, e.y)))
+        self.bind("<Leave>", lambda e: self._passar(None))
+        self.bind("<Button-1>", self._clique)
+
+    def _em(self, x, y):
+        return next((i for i, (x0, y0, x1, y1) in enumerate(self.caixas) if x0 <= x <= x1 and y0 <= y <= y1), None)
+
+    def _passar(self, i):
+        if i != self.passando:
+            self.passando = i
+            self._desenhar()
+
+    def _clique(self, e):
+        i = self._em(e.x, e.y)
+        if i is not None and self.opcoes[i][0] != self.atual:
+            self.atual = self.opcoes[i][0]
+            self._desenhar()
+            self.ao_escolher(self.atual)
+
+    def _desenhar(self):
+        W = self.winfo_width()
+        if W < 50:
+            return
+        L, E = self.LARG + 16, self.ESPACO
+        A = self.alt_img + 42
+        cols = max(1, (W + E) // (L + E))
+        linhas = (len(self.opcoes) + cols - 1) // cols
+        H = linhas * A + (linhas - 1) * E + 2
+        if int(self["height"]) != H:
+            self.configure(height=H)
+        self.delete("all")
+        self.caixas = []
+        for i, (valor, nome, _img) in enumerate(self.opcoes):
+            x0, y0 = (i % cols) * (L + E), (i // cols) * (A + E) + 1
+            x1, y1 = x0 + L, y0 + A
+            self.caixas.append((x0, y0, x1, y1))
+            sel, hov = valor == self.atual, i == self.passando
+            ret_arredondado(self, x0, y0, x1 - 1, y1 - 1, RAIO, fill=CARTAO_HOVER if hov else CARTAO,
+                            outline=self.acento if sel else (CONTROLE_BORDA if hov else BORDA), width=2 if sel else 1)
+            self.create_image(x0 + 8, y0 + 8, image=self.fotos[i], anchor="nw")
+            self.create_text(x0 + 12, y1 - 17, text=nome, anchor="w", font=UI.fonte(10, "bold" if sel else "normal"),
+                             fill=TEXTO if sel or hov else TEXTO2)
+            if sel:
+                self.create_text(x1 - 14, y1 - 17, text="", font=UI.icone(10), fill=self.acento)
+
+
 class Alternador(tk.Canvas):
     """Interruptor ligado/desligado (só a chave; a bolinha desliza e a cor acende)."""
 

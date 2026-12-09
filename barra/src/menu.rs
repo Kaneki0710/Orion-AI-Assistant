@@ -271,6 +271,7 @@ struct Menu {
     max_rol: f32,
     lista_lh: i32,
     lista_alt: i32,
+    reserva_baixo: i32,      // GNOME: espaço da barra/dock embaixo (ela fica por cima do menu)
     hover: Option<Alvo>,
     anim: Vec<(Alvo, f32)>,
     areas: Vec<(Alvo, RECT)>,
@@ -361,14 +362,15 @@ fn suave(k: f32) -> f32 {
     1.0 - (1.0 - k.clamp(0.0, 1.0)).powi(3)
 }
 
-/// Área útil do monitor onde a barra está (sem a própria barra).
-fn area_do_monitor(barra: &RECT) -> RECT {
+/// Área útil do monitor onde a barra está: (sem a própria barra, só sem o que reservou espaço na tela).
+fn area_do_monitor(barra: &RECT) -> (RECT, RECT) {
     unsafe {
         let mon = MonitorFromRect(barra, MONITOR_DEFAULTTONEAREST);
         let mut mi: MONITORINFO = std::mem::zeroed();
         mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
         if GetMonitorInfoW(mon, &mut mi) == 0 {
-            return RECT { left: barra.left, top: 0, right: barra.right, bottom: barra.top.max(600) };
+            let r = RECT { left: barra.left, top: 0, right: barra.right, bottom: barra.top.max(600) };
+            return (r, r);
         }
         let mut r = mi.rcWork;
         // a barra do Orion pode não ter reservado espaço: tira ela de qualquer jeito
@@ -377,7 +379,7 @@ fn area_do_monitor(barra: &RECT) -> RECT {
         } else if barra.top <= mi.rcMonitor.top + 2 {
             r.top = r.top.max(barra.bottom);
         }
-        r
+        (r, mi.rcWork)
     }
 }
 
@@ -423,10 +425,12 @@ pub fn alternar(barra: &RECT, ancora_x: i32, esc: f32, op: Opcoes, glifos_face: 
         };
         RegisterClassW(&wc);
         let margem = (10.0 * esc) as i32;
-        let area = area_do_monitor(barra);
+        let (area, util) = area_do_monitor(barra);
+        // GNOME cobre a tela toda; a barra (ou o dock) fica por cima e a grade deixa o espaço dela embaixo
+        let reserva_baixo = (util.bottom - area.bottom).max(0);
         let em_cima = barra.top <= area.top + 2 && barra.bottom < area.top + 200 && barra.top < 200;
         let (x, y, larg, alt) = match op.formato.as_str() {
-            "gnome" => (area.left - SOMBRA, area.top - SOMBRA, area.right - area.left + 2 * SOMBRA, area.bottom - area.top + 2 * SOMBRA),
+            "gnome" => (util.left - SOMBRA, util.top - SOMBRA, util.right - util.left + 2 * SOMBRA, util.bottom - util.top + 2 * SOMBRA),
             "pesquisa" => {
                 let larg = (op.largura.clamp(480, 900) as f32 * esc) as i32 + 2 * SOMBRA;
                 let alt = (((58 + 8 * 44 + 26) as f32) * esc) as i32 + 2 * SOMBRA;
@@ -491,6 +495,7 @@ pub fn alternar(barra: &RECT, ancora_x: i32, esc: f32, op: Opcoes, glifos_face: 
             max_rol: 0.0,
             lista_lh: px(40.0),
             lista_alt: px(360.0),
+            reserva_baixo,
             hover: None,
             anim: vec![],
             areas: vec![],
@@ -525,6 +530,12 @@ pub fn alternar(barra: &RECT, ancora_x: i32, esc: f32, op: Opcoes, glifos_face: 
         MENU.with(|c| *c.borrow_mut() = Some(m));
         com(|m| m.desenhar());
         ShowWindow(hwnd, SW_SHOW);
+        if gnome {
+            // a barra/dock volta para a frente do menu (sem pegar o foco), como o dash do GNOME
+            if let Some(b) = crate::com_app(|a| a.hwnd) {
+                SetWindowPos(b, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
         SetForegroundWindow(hwnd);
         SetFocus(hwnd);
         animar(hwnd);
@@ -1156,10 +1167,10 @@ impl Menu {
             let largura = (bx1 - bx0 - self.px(160.0)).min(cel * 8);
             let cols = (largura / cel).max(3);
             let xl = cx - cols * cel / 2;
-            self.lista_rolavel(t, topo, by1 - self.px(30.0), xl, xl + cols * cel, Some((cols, self.px(130.0), self.px(64.0))));
+            self.lista_rolavel(t, topo, by1 - self.px(30.0) - self.reserva_baixo, xl, xl + cols * cel, Some((cols, self.px(130.0), self.px(64.0))));
         } else {
             let lw = self.px(640.0).min(bx1 - bx0 - self.px(40.0));
-            self.lista_rolavel(t, topo, by1 - self.px(30.0), cx - lw / 2, cx + lw / 2, None);
+            self.lista_rolavel(t, topo, by1 - self.px(30.0) - self.reserva_baixo, cx - lw / 2, cx + lw / 2, None);
         }
     }
 

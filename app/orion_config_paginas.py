@@ -17,6 +17,7 @@ import jarvis as J
 import orion_tema
 
 from orion_ui_widgets import (
+    GradeImagens,
     BarraTitulo,
     Alternador,
     BORDA,
@@ -98,6 +99,41 @@ class PaginasConfig:
         "Diagnóstico": ("log", "Registro de atividade e pasta de instalação."),
         "Comandos de voz": ("mic", "Alguns exemplos do que dá para pedir."),
     }
+
+    # Páginas grandes viram uma categoria (estilo Configurações do Windows 11): cartões que abrem subpáginas.
+    # pagina: [(id, título, descrição, ícone, seções da pagina_* que a subpágina mostra)]
+    SUBPAGINAS = {
+        "aparencia": [
+            ("tema", "Tema", "Cores do orb e de todas as janelas do assistente.", "aparencia", ["Tema"]),
+            ("orb", "Orb e visual", "Galáxia ou orb leve, tamanho e o orb na área de trabalho.", "olho",
+             ["Visual", "Orb", "Área de trabalho"]),
+            ("legenda", "Legenda", "O que você falou e a resposta, embaixo do orb.", "legenda", ["Legenda"]),
+        ],
+        "integracoes": [
+            ("alertas", "Alertas", "Avisos automáticos e notificações do Windows.", "sino", ["Alertas"]),
+            ("locutor", "Reconhecimento do locutor", "Responder só à sua voz.", "rosto", ["Reconhecimento do locutor"]),
+            ("email", "E-mail", "Leitura de e-mails (somente leitura).", "email", ["E-mail"]),
+            ("obs", "OBS Studio", "Gravar, salvar replay e trocar de cena por voz.", "camera", ["OBS Studio"]),
+            ("whatsapp", "WhatsApp", "Contatos para mandar mensagens por voz.", "zap", ["WhatsApp"]),
+        ],
+        "barra": [
+            ("estilo", "Estilo", "Ligar a barra, estilos prontos e opções do Dock.", "barra", ["Geral", "Estilo Dock"]),
+            ("layout", "Layout e tamanho", "Posição, alinhamento, altura, ícones e cantos.", "tamanho", ["Layout"]),
+            ("cores", "Cores e transparência", "Destaque, fundo, opacidade, fonte e efeito vidro.", "aparencia", ["Cores"]),
+            ("menu", "Menu Iniciar", "Formato do menu, pesquisa, buscador, recentes e tamanho.", "windows",
+             ["Menu Iniciar"]),
+            ("itens", "Itens da barra e relógio", "O que aparece na barra e o formato da hora.", "olho",
+             ["Itens exibidos", "Relógio"]),
+            ("monitores", "Vários monitores", "Em quais telas a barra e o dock aparecem.", "monitor", ["Monitores"]),
+            ("comportamento", "Comportamento e animações", "Tela cheia, cliques, roda do mouse, animações e orb.",
+             "mao", ["Comportamento", "Animações e orb"]),
+        ],
+    }
+
+    def _esquecer(self, pagina):
+        """Tira da memória a página e as subpáginas dela (ex.: cores mudaram e precisam ser redesenhadas)."""
+        for k in [k for k in self._cache if k == pagina or k.startswith(pagina + "/")]:
+            self._cache.pop(k)
 
     # ---------- páginas ----------
     def pagina_geral(self):
@@ -321,7 +357,7 @@ class PaginasConfig:
         if v and not X.voz_cadastrada():
             confirmar(self.top, "Cadastre sua voz primeiro",
                       "Clique em Cadastrar e leia as 3 frases. Depois ligue esta opção.", so_ok=True, acento=self.acento)
-            self.mostrar("integracoes")
+            self.mostrar(self.atual if str(self.atual).startswith("integracoes") else "integracoes/locutor")
             return
         self.salvar(SO_MINHA_VOZ=v)
 
@@ -398,7 +434,7 @@ class PaginasConfig:
             def fechar():
                 if d.winfo_exists():
                     d.destroy()
-                self.mostrar("integracoes")
+                self.mostrar(self.atual if str(self.atual).startswith("integracoes") else "integracoes/locutor")
             try:
                 d.after(3500 if ok else 6000, fechar)
             except (tk.TclError, RuntimeError):
@@ -474,22 +510,24 @@ class PaginasConfig:
         def preset(nome):
             BARRA.aplicar_preset(nome)
             self.salvo("Estilo aplicado")
-            self.mostrar("barra")
-        def ativo(n):
-            fmt = b.get("menu_formato", "win11")
-            if n in ("gnome", "kde"):
-                return fmt == n
-            if n == "minimal":
-                return fmt == "pesquisa" and b.get("estilo") != "dock"
-            if fmt in ("gnome", "kde") or (fmt == "pesquisa" and b.get("estilo") != "dock"):
-                return False
-            if n == "classico":
-                return b.get("estilo") == "win10" and b.get("mostrar_rotulos")
-            return b.get("estilo") == n and not b.get("mostrar_rotulos")
-        self.linha("aparencia", "Predefinição", "Aplica um conjunto de opções como ponto de partida (barra e menu Iniciar).",
+            self.mostrar(self.atual)
+        estilo_barra = BARRA.estilo_barra_atual(b)
+
+        def ativo(n):        # a barra é a deste estilo e o Iniciar é o que combina com ele
+            return estilo_barra == n and b.get("menu_formato", "win11") == BARRA.PRESETS[n].get("menu_formato", "win11")
+
+        def so_barra(nome):
+            BARRA.aplicar_estilo_barra(nome)
+            self.salvo("Barra trocada (o menu Iniciar continua o mesmo)")
+            self.mostrar(self.atual)
+        self.linha("aparencia", "Estilo pronto", "Troca a barra e o menu Iniciar juntos, cada estilo com o Iniciar dele "
+                   "(Win 11 com o Iniciar do Win 11, GNOME com a grade em tela cheia...).",
                    lambda p: [Botao(p, rot, lambda n=n: preset(n), acento=self.acento if ativo(n) else None).pack(side="left", padx=3)
                               for n, rot in (("win10", "Win 10"), ("win11", "Win 11"), ("classico", "Clássico"),
                                              ("dock", "Dock"), ("gnome", "GNOME"), ("kde", "KDE"), ("minimal", "Minimal"))])
+        self.linha("barra", "Estilo da barra", "Só a barra de tarefas. Combine com qualquer menu Iniciar "
+                   "(em Menu Iniciar > Formato do menu).",
+                   lambda p: self._galeria(p, "barra", estilo_barra, so_barra), cheio=True)
         if b.get("estilo") == "dock" or getattr(self, "_coleta", None) is not None:
             self._secao_mac(b)
         self.secao("Layout")
@@ -603,9 +641,8 @@ class PaginasConfig:
         self.linha("windows", "Formato do menu", "Windows 11: fixados e lista. Windows 10: lista de apps e blocos. "
                    "Só pesquisa: uma barra no meio da tela, estilo Spotlight. GNOME: grade de apps em tela cheia. "
                    "KDE: categorias à esquerda.",
-                   lambda p: Lista(p, [("win11", "Windows 11"), ("win10", "Windows 10"), ("pesquisa", "Só pesquisa"),
-                                       ("gnome", "GNOME (tela cheia)"), ("kde", "KDE (categorias)")],
-                                   b.get("menu_formato", "win11"), lambda v: self._barra(menu_formato=v)).pack())
+                   lambda p: self._galeria(p, "menu", b.get("menu_formato", "win11"),
+                                           lambda v: self._barra(menu_formato=v)), cheio=True)
         self.linha("tamanho", "Posição", None, lambda p: Lista(p, [("barra", "Acima do botão"), ("centro", "Centralizado")],
                                                                 b["menu_posicao"], lambda v: self._barra(menu_posicao=v)).pack())
         self.linha("tamanho", "Tamanho do menu", None, self._tamanho_menu)
@@ -659,6 +696,13 @@ class PaginasConfig:
                                         self.acento).pack())
         self.linha("robo", "Reiniciar o Orion", "Encerra e abre o assistente novamente. Por voz: \"Orion, reinicia o Orion\".",
                    lambda p: Botao(p, "Reiniciar", self._reiniciar_orion, acento=self.acento).pack())
+
+    def _galeria(self, p, tipo, atual, ao_escolher):
+        """Miniaturas para escolher o formato do Iniciar (`tipo` = "menu") ou o estilo da barra ("barra")."""
+        import orion_previas as PV
+        tabela = PV.MENUS if tipo == "menu" else PV.BARRAS
+        ops = [(k, nome, PV.previa(tipo, k, self.acento)) for k, (nome, _f) in tabela.items()]
+        GradeImagens(p, ops, atual, self.acento, ao_escolher).pack(fill="x")
 
     def _tamanho_menu(self, p):
         """Largura e altura do Iniciar juntas: Compacto/Padrão/Grande; Personalizado mostra os dois ajustes."""
@@ -902,7 +946,7 @@ class PaginasConfig:
         def fim(erro):
             self._instalando = None
             self.salvo(erro or f"{nome} atualizado para a versão {p.get('versao_loja')}.")
-            self._cache.pop("barra", None)
+            self._esquecer("barra")
             self._refazer_plugins()
         self._em_fundo(lambda: PL.atualizar(p["id"]), fim)
 
@@ -916,7 +960,7 @@ class PaginasConfig:
             return
         erro = PL.desinstalar(p["id"])
         self.salvo(erro or f"{nome} desinstalado.")
-        self._cache.pop("barra", None)
+        self._esquecer("barra")
         self._refazer_plugins()
 
     def _instalar_arquivo(self):
@@ -1035,7 +1079,7 @@ class PaginasConfig:
         import orion_plugins as PL
         msg = PL.aplicar_tema_barra(tema)
         self._guardar_mtimes()
-        self._cache.pop("barra", None)          # a página da barra mostra as cores novas
+        self._esquecer("barra")          # a página da barra mostra as cores novas
         self.salvo(msg)
 
     def pagina_sobre(self):

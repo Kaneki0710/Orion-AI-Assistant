@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.0 (09/12/2026) — primeira versão estável 🎉
+**Novidades**
+- ⚙️ **Configurações organizadas como as do Windows 11**: categorias com cartões que abrem subpáginas (Barra de tarefas, Aparência e Integrações), o título mostra o caminho e a busca abre direto na subpágina certa
+- Tudo o que veio na 0.9.0-alpha, agora estável: visual novo das Configurações, cor do tema em todas as janelas, menu Iniciar em 5 formatos (Windows 11, Windows 10, só pesquisa, GNOME e KDE), pesquisa na web com o buscador escolhido e os estilos GNOME, KDE Plasma e Minimal
+
+**Correções**
+- O Orion não fecha mais ao arrastar janelas com a barra de título integrada nem ao clicar com o botão direito nela
+
 ## v0.9.0-alpha (09/12/2026)
 > Versão de testes (pré-release). O menu Iniciar novo e a reorganização das Configurações no estilo do Windows 11 (categorias e subpáginas) **ainda estão em andamento**.
 

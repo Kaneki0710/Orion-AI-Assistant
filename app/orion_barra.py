@@ -114,8 +114,30 @@ def salvar(**valores):
 
 
 def aplicar_preset(nome):
+    """Estilo pronto completo: barra e menu Iniciar que combinam com ele."""
     nome = "dock" if nome == "mac" else nome
     return salvar(**PRESETS.get(nome, PRESETS["win10"]))
+
+
+def aplicar_estilo_barra(nome):
+    """Só a barra de um estilo pronto: o menu Iniciar escolhido continua o mesmo."""
+    p = PRESETS.get("dock" if nome == "mac" else nome, PRESETS["win10"])
+    return salvar(**{k: v for k, v in p.items() if not k.startswith("menu_")})
+
+
+# o que define o "jeito" de cada barra (cores ficam de fora: o tema pode ter trocado)
+_FORMA_BARRA = ("estilo", "posicao", "alinhamento", "mostrar_rotulos", "flutuante", "altura")
+
+
+def estilo_barra_atual(b=None):
+    """Qual estilo pronto tem a barra igual à de agora (None = personalizada)."""
+    b = b or ler()
+    if b.get("estilo") in ("dock", "mac"):
+        return "dock"           # o dock arruma posição e tamanho sozinho
+    for nome, p in PRESETS.items():
+        if all(p.get(k, PADRAO.get(k)) == b.get(k) for k in _FORMA_BARRA):
+            return nome
+    return None
 
 
 def _janela():
