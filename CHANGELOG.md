@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.1 (09/12/2026)
+**Novidades**
+- 📶 **Conectar no Wi-Fi com senha pelo próprio painel**: na lista de redes, ao escolher uma rede nova, o painel pede a senha (com botão para ver a senha e Ctrl+V para colar) e conecta. Senha errada é avisada e a rede não fica salva; redes abertas conectam direto
+- 🌐 **"Conectado, sem internet"** embaixo do nome da rede, igual ao Windows
+- 🧩 Os botões de **Wi-Fi e Bluetooth só aparecem se o PC tiver a placa**, e os outros se reorganizam sem buraco
+- ⚙️ **Configurações**: ícone do Orion maior no topo; no pé do menu ficam só o nome e a versão
+
 ## v1.0.0 (09/12/2026) — primeira versão estável 🎉
 **Novidades**
 - ⚙️ **Configurações organizadas como as do Windows 11**: categorias com cartões que abrem subpáginas (Barra de tarefas, Aparência e Integrações), o título mostra o caminho e a busca abre direto na subpágina certa

@@ -586,7 +586,7 @@ fn copiar_texto(s: &str) {
     }
 }
 
-fn colar_texto() -> String {
+pub(crate) fn colar_texto() -> String {
     use windows_sys::Win32::System::DataExchange::*;
     use windows_sys::Win32::System::Memory::*;
     let mut s = String::new();

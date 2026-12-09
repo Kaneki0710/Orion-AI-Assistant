@@ -237,6 +237,13 @@ pub struct RedeWifi {
     pub sinal: u32,
     pub conectada: bool,
     pub protegida: bool,
+    pub auth: i32,  // DOT11_AUTH_ALGORITHM (para montar o perfil quando precisa da senha)
+    pub cifra: i32, // DOT11_CIPHER_ALGORITHM
+}
+
+/// O PC tem placa de Wi-Fi? (alguma interface WLAN, mesmo com o rádio desligado)
+pub fn tem_wifi() -> bool {
+    com_wlan(|_, _| ()).is_some()
 }
 
 fn com_wlan<R>(f: impl FnOnce(HANDLE, &GUID) -> R) -> Option<R> {
@@ -306,7 +313,8 @@ fn redes_wifi_ler() -> Vec<RedeWifi> {
                     }
                     continue;
                 }
-                v.push(RedeWifi { nome, perfil, sinal: it.wlanSignalQuality, conectada, protegida: it.bSecurityEnabled.as_bool() });
+                v.push(RedeWifi { nome, perfil, sinal: it.wlanSignalQuality, conectada, protegida: it.bSecurityEnabled.as_bool(),
+                                 auth: it.dot11DefaultAuthAlgorithm.0, cifra: it.dot11DefaultCipherAlgorithm.0 });
             }
             WlanFreeMemory(lista as *const std::ffi::c_void);
         }
@@ -333,6 +341,124 @@ pub fn conectar_wifi(perfil: &str) -> bool {
         };
         WlanConnect(h, g, &params, None) == 0
     }).unwrap_or(false)
+}
+
+fn xml_escapar(t: &str) -> String {
+    t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
+}
+
+/// Perfil do Windows (XML) para uma rede nova. None = segurança que o painel não faz (WEP, empresa).
+fn perfil_xml(nome_perfil: &str, ssid: &str, auth: i32, cifra: i32, senha: &str) -> Option<String> {
+    let aes_ou_tkip = if cifra == DOT11_CIPHER_ALGO_TKIP.0 { "TKIP" } else { "AES" };
+    let (autent, cript) = match auth {
+        1 if cifra == DOT11_CIPHER_ALGO_NONE.0 => ("open", "none"),
+        4 => ("WPAPSK", aes_ou_tkip),
+        7 => ("WPA2PSK", aes_ou_tkip),
+        9 => ("WPA3SAE", "AES"),
+        _ => return None,
+    };
+    let hex: String = ssid.bytes().map(|b| format!("{b:02X}")).collect();
+    let chave = if autent == "open" { String::new() } else {
+        format!("<sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{}</keyMaterial></sharedKey>", xml_escapar(senha))
+    };
+    Some(format!(
+        "<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{}</name>\
+         <SSIDConfig><SSID><hex>{hex}</hex><name>{}</name></SSID></SSIDConfig><connectionType>ESS</connectionType>\
+         <connectionMode>auto</connectionMode><MSM><security><authEncryption><authentication>{autent}</authentication>\
+         <encryption>{cript}</encryption><useOneX>false</useOneX></authEncryption>{chave}</security></MSM></WLANProfile>",
+        xml_escapar(nome_perfil), xml_escapar(ssid)))
+}
+
+/// (estado da interface, rede atual)
+fn estado_wlan(h: HANDLE, g: &GUID) -> (i32, String) {
+    unsafe {
+        let mut tam = 0u32;
+        let mut dados: *mut std::ffi::c_void = std::ptr::null_mut();
+        if WlanQueryInterface(h, g, wlan_intf_opcode_current_connection, None, &mut tam, &mut dados, None) == 0 && !dados.is_null() {
+            let at = &*(dados as *const WLAN_CONNECTION_ATTRIBUTES);
+            let ssid = &at.wlanAssociationAttributes.dot11Ssid;
+            let r = (at.isState.0, String::from_utf8_lossy(&ssid.ucSSID[..(ssid.uSSIDLength as usize).min(32)]).to_string());
+            WlanFreeMemory(dados);
+            return r;
+        }
+        (wlan_interface_state_disconnected.0, String::new())
+    }
+}
+
+/// Conecta numa rede nova (sem perfil salvo) com a senha digitada no painel. Demora alguns segundos:
+/// chamar fora da thread da interface. Se não conectar, apaga o perfil (senha errada não fica salva).
+/// A senha nunca vai para log.
+/// O painel sabe criar o perfil dessa rede? (aberta, WPA, WPA2 ou WPA3 pessoal)
+pub fn sabe_conectar(r: &RedeWifi) -> bool {
+    perfil_xml("x", "x", r.auth, r.cifra, "").is_some()
+}
+
+pub fn conectar_com_senha(r: &RedeWifi, senha: &str) -> Result<(), String> {
+    conectar_perfil_novo(&r.nome, r, senha)
+}
+
+fn conectar_perfil_novo(nome_perfil: &str, r: &RedeWifi, senha: &str) -> Result<(), String> {
+    let precisa_senha = !(r.auth == 1 && r.cifra == DOT11_CIPHER_ALGO_NONE.0);
+    if precisa_senha && !(8..=63).contains(&senha.chars().count()) {
+        return Err("A senha precisa ter de 8 a 63 caracteres".into());
+    }
+    let xml = perfil_xml(nome_perfil, &r.nome, r.auth, r.cifra, senha)
+        .ok_or_else(|| "Esse tipo de rede precisa das configurações do Windows".to_string())?;
+    let xml16: Vec<u16> = xml.encode_utf16().chain(std::iter::once(0)).collect();
+    let nome16: Vec<u16> = nome_perfil.encode_utf16().chain(std::iter::once(0)).collect();
+    com_wlan(|h, g| unsafe {
+        let mut motivo = 0u32;
+        if WlanSetProfile(h, g, 0, windows::core::PCWSTR(xml16.as_ptr()), windows::core::PCWSTR::null(), BOOL::from(true), None, &mut motivo) != 0 {
+            return Err("O Windows não aceitou essa rede".to_string());
+        }
+        let params = WLAN_CONNECTION_PARAMETERS {
+            wlanConnectionMode: wlan_connection_mode_profile,
+            strProfile: windows::core::PCWSTR(nome16.as_ptr()),
+            pDot11Ssid: std::ptr::null_mut(),
+            pDesiredBssidList: std::ptr::null_mut(),
+            dot11BssType: dot11_BSS_type_any,
+            dwFlags: 0,
+        };
+        let mut ok = false;
+        if WlanConnect(h, g, &params, None) == 0 {
+            // espera conectar (até ~20 s); se estava autenticando e caiu, a senha não serviu
+            let mut tentou = false;
+            for _ in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                let (st, ssid) = estado_wlan(h, g);
+                if st == wlan_interface_state_connected.0 && ssid == r.nome {
+                    ok = true;
+                    break;
+                }
+                if tentou && st == wlan_interface_state_connected.0 {
+                    break; // o Windows voltou para outra rede: essa não deu
+                }
+                if st == wlan_interface_state_associating.0 || st == wlan_interface_state_authenticating.0 {
+                    tentou = true;
+                } else if tentou && st != wlan_interface_state_discovering.0 {
+                    break;
+                }
+            }
+        }
+        if ok {
+            Ok(())
+        } else {
+            WlanDeleteProfile(h, g, windows::core::PCWSTR(nome16.as_ptr()), None);
+            Err(if precisa_senha { "Senha incorreta (ou a rede recusou)".to_string() } else { "Não consegui conectar".to_string() })
+        }
+    }).unwrap_or_else(|| Err("Nenhuma placa de Wi-Fi".into()))
+}
+
+#[cfg(test)]
+mod testes {
+    #[test]
+    fn perfil_wpa2_escapa_e_tem_hex() {
+        let x = super::perfil_xml("A&B", "A&B", 7, 4, "s<e>nha\"").unwrap();
+        assert!(x.contains("<name>A&amp;B</name>") && x.contains("<hex>412642</hex>"));
+        assert!(x.contains("WPA2PSK") && x.contains("AES") && x.contains("s&lt;e&gt;nha&quot;"));
+        assert!(super::perfil_xml("x", "x", 2, 1, "").is_none()); // WEP: não
+        assert!(!super::perfil_xml("x", "x", 1, 0, "").unwrap().contains("sharedKey"));
+    }
 }
 
 pub fn desconectar_wifi() {
@@ -421,5 +547,18 @@ pub fn alternar_economia() {
             }
             PowerSetActiveScheme(0, &ECONOMIA);
         }
+    }
+}
+
+#[cfg(test)]
+mod testes_pc {
+    /// Mostra o que este PC tem (rodar com `cargo test -- --ignored --nocapture placas`).
+    #[test]
+    #[ignore]
+    fn placas() {
+        super::iniciar_com();
+        println!("wifi={} radio_wifi={:?} radio_bt={:?}", super::tem_wifi(), super::radio_ligado(true), super::radio_ligado(false));
+        let r = super::rede_agora();
+        println!("conectado={} internet={}", r.wifi, r.internet);
     }
 }

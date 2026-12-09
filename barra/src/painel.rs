@@ -35,7 +35,24 @@ enum Item {
     WifiChave,
     Rede(usize),
     MaisWifi,
+    SenhaCampo,
+    SenhaOlho,
+    SenhaOk,
+    SenhaCancelar,
 }
+
+/// Rede nova escolhida na lista: o painel pede a senha num campo próprio.
+struct Senha {
+    rede: RedeWifi,
+    texto: String, // nunca vai para log
+    ver: bool,
+    erro: String,
+    conectando: bool,
+}
+
+/// O que o PC tem (bit 0 = Wi-Fi, bit 1 = Bluetooth). Fica guardado entre aberturas do painel para
+/// não piscar o botão; começa "tem tudo" até a primeira leitura.
+static TEM_RADIOS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(3);
 
 pub struct Cores {
     pub fundo: u32,
@@ -54,6 +71,14 @@ struct Estado {
     eco: bool,
     redes: Vec<RedeWifi>,
     carregando_redes: bool,
+    tem_wifi: bool,
+    tem_bt: bool,
+}
+
+fn estado_inicial() -> Estado {
+    let t = TEM_RADIOS.load(std::sync::atomic::Ordering::Relaxed);
+    Estado { luz: sistema::luz_noturna(), eco: sistema::economia(), mic: sistema::microfone_mudo(),
+             redes: sistema::redes_guardadas(), tem_wifi: t & 1 != 0, tem_bt: t & 2 != 0, ..Default::default() }
 }
 
 struct Painel {
@@ -91,6 +116,7 @@ struct Painel {
     ultimo_quadro: Instant,
     animando: bool,
     nome: String, // seu nome no Windows (rodapé)
+    senha: Option<Senha>,
 }
 
 thread_local! {
@@ -105,6 +131,7 @@ const T_ATUALIZA: usize = 2;
 const T_REDES: usize = 3;
 const WM_REDES: u32 = WM_APP + 21;
 const WM_BUSCA_FIM: u32 = WM_APP + 22;
+const WM_SENHA_FIM: u32 = WM_APP + 23;
 
 fn com<R>(f: impl FnOnce(&mut Painel) -> R) -> Option<R> {
     PAINEL.with(|p| p.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
@@ -126,9 +153,16 @@ fn ler_estado(hwnd: HWND, redes: bool) {
     let h = hwnd as isize;
     std::thread::spawn(move || {
         sistema::iniciar_com();
+        let wifi = sistema::radio_ligado(true);
+        let bt = sistema::radio_ligado(false);
+        let tem_wifi = wifi.is_some() || sistema::tem_wifi();
+        let tem_bt = bt.is_some();
+        TEM_RADIOS.store(tem_wifi as u8 | (tem_bt as u8) << 1, std::sync::atomic::Ordering::Relaxed);
         let mut e = Estado {
-            wifi: sistema::radio_ligado(true),
-            bt: sistema::radio_ligado(false),
+            wifi,
+            bt,
+            tem_wifi,
+            tem_bt,
             mic: sistema::microfone_mudo(),
             luz: sistema::luz_noturna(),
             eco: sistema::economia(),
@@ -204,8 +238,7 @@ pub fn alternar(barra: &RECT, direita: i32, esc: f32, cores: Cores, icones_face:
             mudo,
             rede: sistema::rede(),
             bat: sistema::bateria(),
-            est: Estado { luz: sistema::luz_noturna(), eco: sistema::economia(), mic: sistema::microfone_mudo(),
-                          redes: sistema::redes_guardadas(), ..Default::default() },
+            est: estado_inicial(),
             hover: None,
             anim: vec![],
             arrastando: false,
@@ -232,6 +265,7 @@ pub fn alternar(barra: &RECT, direita: i32, esc: f32, cores: Cores, icones_face:
             ultimo_quadro: Instant::now(),
             animando: false,
             nome: crate::perfil::nome(),
+            senha: None,
         };
         PAINEL.with(|c| *c.borrow_mut() = Some(p));
         com(|p| p.desenhar());
@@ -386,7 +420,8 @@ impl Painel {
         let nome_wifi = if self.est.wifi == Some(false) { "Wi-Fi".to_string() } else if self.rede.wifi { self.rede.nome.clone() }
                         else if self.rede.internet { "Cabo de rede".into() } else { "Sem internet".into() };
         let mic_ligado = self.est.mic.map(|m| !m);
-        let tiles: [(Item, &str, String, Option<bool>); 9] = [
+        let sem_internet = self.est.tem_wifi && self.rede.wifi && !self.rede.internet && self.est.wifi != Some(false);
+        let tiles: Vec<(Item, &str, String, Option<bool>)> = [
             (Item::Wifi, icone_wifi(&self.rede, self.est.wifi), nome_wifi, self.est.wifi.or(Some(self.rede.wifi))),
             (Item::Bluetooth, "\u{E702}", "Bluetooth".into(), self.est.bt),
             (Item::Microfone, if mic_ligado == Some(false) { "\u{EC54}" } else { "\u{E720}" }, "Microfone".into(), mic_ligado),
@@ -397,13 +432,18 @@ impl Painel {
             (Item::Captura, "\u{E722}", "Captura".into(), Some(false)),
             (Item::Projetar, "\u{E7F4}", "Projetar".into(), Some(false)),
             (Item::Transferencia, "\u{E77F}", "Área de transf.".into(), Some(false)),
-        ];
+        ].into_iter()
+            // sem placa de Wi-Fi ou sem rádio Bluetooth: o botão some e os outros sobem para o lugar
+            .filter(|(i, ..)| match i { Item::Wifi => self.est.tem_wifi, Item::Bluetooth => self.est.tem_bt, _ => true })
+            .collect();
         let rotulo_h = self.px(22.0);
+        // "Conectado, sem internet" embaixo do nome da rede: a primeira linha ganha espaço
+        let extra0 = if sem_internet { self.px(14.0) } else { 0 };
         for (i, (item, ic, rotulo, ligado)) in tiles.iter().enumerate() {
             let col = (i % 3) as i32;
             let lin = (i / 3) as i32;
             let x = b.left + m + col * (tw + gap);
-            let y = b.top + m + lin * (th + rotulo_h + gap);
+            let y = b.top + m + lin * (th + rotulo_h + gap) + if lin > 0 { extra0 } else { 0 };
             let r = RECT { left: x, top: y, right: x + tw, bottom: y + th };
             let on = *ligado == Some(true);
             let h = self.h(*item);
@@ -435,9 +475,14 @@ impl Painel {
             }
             let rr = RECT { left: r.left - self.px(4.0), top: r.bottom + self.px(2.0), right: r.right + self.px(4.0), bottom: r.bottom + rotulo_h };
             t.texto(rotulo, self.fonte_peq, rr, 1, misturar(self.cores.texto, fundo, 0.1), 1.0);
+            if *item == Item::Wifi && sem_internet {
+                let r2 = RECT { top: rr.bottom - self.px(3.0), bottom: rr.bottom + extra0, ..rr };
+                t.texto("Conectado, sem internet", self.fonte_peq, r2, 1, misturar(self.cores.texto, fundo, 0.4), 1.0);
+            }
         }
         // volume
-        let vy = b.top + m + 3 * (th + rotulo_h + gap) + self.px(10.0);
+        let linhas = (tiles.len() as i32 + 2) / 3;
+        let vy = b.top + m + linhas * (th + rotulo_h + gap) + extra0 + self.px(10.0);
         let ic_r = RECT { left: b.left + m - self.px(4.0), top: vy, right: b.left + m + self.px(30.0), bottom: vy + self.px(34.0) };
         let hm = self.h(Item::Mudo);
         if hm > 0.01 {
@@ -552,13 +597,15 @@ impl Painel {
         let linha = self.px(44.0);
         let fim = b.bottom - self.px(44.0);
         let apagado = misturar(self.cores.texto, fundo, 0.35);
-        if !ligado {
+        if ligado && self.senha.is_some() {
+            self.form_senha(t, b, y, fundo);
+        } else if !ligado {
             t.texto("O Wi-Fi está desligado", self.fonte, RECT { left: b.left + m, top: y, right: b.right - m, bottom: y + linha }, 1, apagado, 1.0);
         } else if self.est.redes.is_empty() {
             let txt = if self.est.carregando_redes { "Procurando redes…" } else { "Nenhuma rede encontrada" };
             t.texto(txt, self.fonte, RECT { left: b.left + m, top: y, right: b.right - m, bottom: y + linha }, 1, apagado, 1.0);
         }
-        let redes = if ligado { self.est.redes.clone() } else { vec![] };
+        let redes = if ligado && self.senha.is_none() { self.est.redes.clone() } else { vec![] };
         for (i, r) in redes.iter().enumerate() {
             if y + linha > fim {
                 break;
@@ -576,8 +623,9 @@ impl Painel {
                 t.caixa(rr.left as f32, rr.top as f32, rr.right as f32, rr.bottom as f32, self.px(6.0) as f32, 0xffffff, 0.06 * h);
             }
             t.texto(sinal(r.sinal), self.icones, RECT { left: rr.left + self.px(6.0), top: rr.top, right: rr.left + self.px(34.0), bottom: rr.bottom }, 1, self.cores.texto, ent);
-            let sub = if r.conectada { if h > 0.3 { "Conectada · clique para desconectar" } else { "Conectada" } }
-                      else if r.perfil.is_empty() { if r.protegida { "Protegida · precisa da senha" } else { "Aberta" } }
+                let sem_net = r.conectada && !self.rede.internet;
+            let sub = if r.conectada { if h > 0.3 { "Conectada · clique para desconectar" } else if sem_net { "Conectado, sem internet" } else { "Conectada" } }
+                      else if r.perfil.is_empty() { if r.protegida { if h > 0.3 { "Clique para digitar a senha" } else { "Protegida" } } else { "Aberta" } }
                       else if h > 0.3 { "Clique para conectar" } else { "Salva" };
             let tx = rr.left + self.px(42.0);
             t.texto(&r.nome, self.fonte, RECT { left: tx, top: rr.top + self.px(4.0), right: rr.right - self.px(30.0), bottom: rr.top + linha / 2 + self.px(2.0) }, 0, self.cores.texto, ent);
@@ -595,6 +643,59 @@ impl Painel {
         let hm = self.h(Item::MaisWifi);
         t.texto("Mais configurações de Wi-Fi", self.fonte, mr, 0, misturar(self.cores.destaque, 0xffffff, 0.25 * hm), 1.0);
         self.areas.push((Item::MaisWifi, RECT { right: mr.left + self.px(190.0), ..mr }));
+    }
+
+    /// Campo de senha (no lugar da lista) para uma rede nova.
+    fn form_senha(&mut self, t: &mut Tela, b: RECT, y: i32, fundo: u32) {
+        let Some(s) = &self.senha else { return };
+        let m = self.px(14.0);
+        let apagado = misturar(self.cores.texto, fundo, 0.35);
+        let (x0, x1) = (b.left + m, b.right - m);
+        let mut y = y + self.px(6.0);
+        t.texto(sinal(s.rede.sinal), self.icones, RECT { left: x0, top: y, right: x0 + self.px(28.0), bottom: y + self.px(28.0) }, 1, self.cores.texto, 1.0);
+        t.texto(&s.rede.nome, self.fonte_titulo, RECT { left: x0 + self.px(36.0), top: y, right: x1, bottom: y + self.px(28.0) }, 0, self.cores.texto, 1.0);
+        y += self.px(36.0);
+        let aberta = !s.rede.protegida;
+        t.texto(if aberta { "Rede aberta (sem senha)" } else { "Digite a senha da rede" }, self.fonte_peq, RECT { left: x0, top: y, right: x1, bottom: y + self.px(18.0) }, 0, apagado, 1.0);
+        y += self.px(22.0);
+        // campo
+        let campo = RECT { left: x0, top: y, right: x1, bottom: y + self.px(34.0) };
+        let cantos = self.px(5.0) as f32;
+        t.caixa(campo.left as f32, campo.top as f32, campo.right as f32, campo.bottom as f32, cantos, misturar(fundo, 0x000000, 0.25), 1.0);
+        t.contorno(campo.left as f32, campo.top as f32, campo.right as f32, campo.bottom as f32, cantos, 0xffffff, 0.12);
+        t.caixa(campo.left as f32 + cantos, campo.bottom as f32 - 2.0, campo.right as f32 - cantos, campo.bottom as f32, 0.0, self.cores.destaque, 1.0);
+        let olho = RECT { left: campo.right - self.px(34.0), ..campo };
+        let mostrado: String = if s.ver { s.texto.clone() } else { "\u{25CF}".repeat(s.texto.chars().count()) };
+        let txt = if s.conectando { mostrado } else { format!("{mostrado}|") };
+        t.texto(&txt, self.fonte, RECT { left: campo.left + self.px(10.0), right: olho.left, ..campo }, 0, self.cores.texto, 1.0);
+        let ho = self.h(Item::SenhaOlho);
+        if ho > 0.01 {
+            t.caixa(olho.left as f32 + 3.0, olho.top as f32 + 3.0, olho.right as f32 - 3.0, olho.bottom as f32 - 3.0, cantos, 0xffffff, 0.08 * ho);
+        }
+        t.texto(if s.ver { "\u{ED1A}" } else { "\u{E7B3}" }, self.icones_peq, olho, 1, apagado, 1.0);
+        self.areas.push((Item::SenhaCampo, campo));
+        self.areas.push((Item::SenhaOlho, olho));
+        y = campo.bottom + self.px(8.0);
+        // erro ou "conectando"
+        let (msg, cor) = if s.conectando { ("Conectando…".to_string(), apagado) } else { (s.erro.clone(), 0x6B6BFF) };
+        t.texto(&msg, self.fonte_peq, RECT { left: x0, top: y, right: x1, bottom: y + self.px(18.0) }, 0, cor, 1.0);
+        y += self.px(26.0);
+        // botões
+        let meio = (x0 + x1) / 2;
+        let ok = RECT { left: x0, top: y, right: meio - self.px(4.0), bottom: y + self.px(32.0) };
+        let canc = RECT { left: meio + self.px(4.0), top: y, right: x1, bottom: y + self.px(32.0) };
+        let pode = !s.conectando && (aberta || !s.texto.is_empty());
+        let hk = self.h(Item::SenhaOk);
+        t.caixa(ok.left as f32, ok.top as f32, ok.right as f32, ok.bottom as f32, cantos, misturar(self.cores.destaque, 0xffffff, 0.12 * hk), if pode { 1.0 } else { 0.45 });
+        t.texto("Conectar", self.fonte, ok, 1, 0x000000, 1.0);
+        let hc = self.h(Item::SenhaCancelar);
+        let tile = misturar(fundo, 0xffffff, 0.075);
+        t.caixa(canc.left as f32, canc.top as f32, canc.right as f32, canc.bottom as f32, cantos, misturar(tile, 0xffffff, 0.06 * hc), 1.0);
+        t.texto("Cancelar", self.fonte, canc, 1, self.cores.texto, 1.0);
+        if pode {
+            self.areas.push((Item::SenhaOk, ok));
+        }
+        self.areas.push((Item::SenhaCancelar, canc));
     }
 
     fn item_em(&self, x: i32, y: i32) -> Option<Item> {
@@ -644,6 +745,27 @@ impl Painel {
         }
         (falta, janela)
     }
+}
+
+/// Tenta conectar com a senha do campo, numa thread; o resultado chega pelo WM_SENHA_FIM.
+fn conectar_senha(hwnd: HWND) {
+    let Some((rede, senha)) = com(|p| {
+        let s = p.senha.as_mut()?;
+        if s.conectando {
+            return None;
+        }
+        s.conectando = true;
+        s.erro.clear();
+        Some((s.rede.clone(), s.texto.clone()))
+    }).flatten() else { return };
+    com(|p| p.desenhar());
+    let h = hwnd as isize;
+    std::thread::spawn(move || {
+        let r = sistema::conectar_com_senha(&rede, &senha);
+        drop(senha);
+        let erro = Box::new(r.err());
+        unsafe { PostMessageW(h as HWND, WM_SENHA_FIM, 0, Box::into_raw(erro) as isize) };
+    });
 }
 
 fn animar(hwnd: HWND) {
@@ -732,6 +854,56 @@ unsafe fn proc_painel_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 p.transicao = None;
             });
             animar(hwnd);
+            0
+        }
+        WM_SENHA_FIM => {
+            let erro = *Box::from_raw(lp as *mut Option<String>);
+            com(|p| {
+                match erro {
+                    None => {
+                        let nome = p.senha.take().map(|s| s.rede.nome).unwrap_or_default();
+                        p.aviso = format!("Conectado em {nome}");
+                    }
+                    Some(e) => {
+                        if let Some(s) = p.senha.as_mut() {
+                            s.conectando = false;
+                            s.texto.clear();
+                            s.erro = e;
+                        }
+                    }
+                }
+                p.transicao = None;
+                p.desenhar();
+            });
+            SetTimer(hwnd, T_REDES, 800, None);
+            0
+        }
+        WM_CHAR => {
+            let c = wp as u32;
+            let mut enviar = false;
+            com(|p| {
+                let Some(s) = p.senha.as_mut() else { return };
+                if s.conectando {
+                    return;
+                }
+                match c {
+                    0x0D => enviar = !s.texto.is_empty(),
+                    0x08 => { s.texto.pop(); }
+                    0x16 => {
+                        let cabe = 63usize.saturating_sub(s.texto.chars().count());
+                        s.texto.extend(crate::menu::colar_texto().trim().chars().take(cabe));
+                    }
+                    c if c >= 0x20 && s.texto.chars().count() < 63 => {
+                        if let Some(ch) = char::from_u32(c) { s.texto.push(ch); }
+                    }
+                    _ => return,
+                }
+                s.erro.clear();
+                p.desenhar();
+            });
+            if enviar {
+                conectar_senha(hwnd);
+            }
             0
         }
         WM_BUSCA_FIM => {
@@ -835,8 +1007,15 @@ unsafe fn proc_painel_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                     });
                     animar(hwnd);
                 }
+                Some(Item::SenhaOk) => conectar_senha(hwnd),
+                Some(Item::SenhaCancelar) => {
+                    com(|p| { p.senha = None; p.hover = None; p.desenhar(); });
+                }
+                Some(Item::SenhaOlho) => {
+                    com(|p| { if let Some(s) = p.senha.as_mut() { s.ver = !s.ver; } p.desenhar(); });
+                }
                 Some(Item::Voltar) => {
-                    com(|p| { p.lista = false; p.hover = None; });
+                    com(|p| { p.lista = false; p.hover = None; p.senha = None; });
                     animar(hwnd);
                 }
                 Some(Item::Rede(i)) => {
@@ -848,10 +1027,21 @@ unsafe fn proc_painel_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                         } else if !r.perfil.is_empty() {
                             let ok = sistema::conectar_wifi(&r.perfil);
                             aviso(if ok { format!("Conectando em {}…", r.nome) } else { format!("Não consegui conectar em {}", r.nome) });
-                        } else {
-                            // rede nova: precisa digitar a senha, e isso o Windows faz com segurança
+                        } else if !sistema::sabe_conectar(&r) {
+                            // WEP ou rede de empresa: só pelas configurações do Windows
                             DestroyWindow(hwnd);
                             abrir("ms-availablenetworks:");
+                            return 0;
+                        } else {
+                            // rede nova: pede a senha aqui mesmo (rede aberta conecta direto)
+                            com(|p| {
+                                p.senha = Some(Senha { rede: r.clone(), texto: String::new(), ver: false, erro: String::new(), conectando: false });
+                                p.hover = None;
+                                p.desenhar();
+                            });
+                            if !r.protegida {
+                                conectar_senha(hwnd);
+                            }
                             return 0;
                         }
                         SetTimer(hwnd, T_REDES, 2500, None);
@@ -946,7 +1136,11 @@ unsafe fn proc_painel_dentro(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
         }
         WM_KEYDOWN => {
             if wp as u16 == VK_ESCAPE {
-                DestroyWindow(hwnd);
+                // com o campo de senha aberto, o Esc só cancela a senha
+                let tinha = com(|p| { let t = p.senha.take().is_some(); if t { p.desenhar(); } t }).unwrap_or(false);
+                if !tinha {
+                    DestroyWindow(hwnd);
+                }
             }
             0
         }

@@ -129,15 +129,11 @@ class Configuracoes(PaginasConfig):
         lateral = tk.Frame(top, bg=LATERAL, width=250)
         lateral.pack(side="left", fill="y")
         lateral.pack_propagate(False)
-        cab = tk.Canvas(lateral, height=64, bg=LATERAL, highlightthickness=0)
-        cab.pack(fill="x", padx=16, pady=(10, 12))
+        # topo: só o ícone do Orion, grande e centralizado (nome e versão ficam no cartão do pé)
+        cab = tk.Canvas(lateral, height=96, width=218, bg=LATERAL, highlightthickness=0)
+        cab.pack(fill="x", padx=16, pady=(10, 10))
         self.mini = cab
-        self._desenhar_mini(cab, 26, 32, 25)
-        cab.create_text(64, 22, text=config.NOME_ASSISTENTE.upper(), anchor="w", fill=TEXTO, font=UI.titulo(15))
-        texto_v = f"v{J.CAMINHOS.VERSAO}"
-        wv = tkfont.Font(font=UI.fonte(8, "bold")).measure(texto_v) + 14
-        ret_arredondado(cab, 64, 36, 64 + wv, 53, 8, fill=orion_tema.mistura(LATERAL, self.acento, 0.18), outline="")
-        cab.create_text(64 + wv / 2, 44.5, text=texto_v, fill=self.acento, font=UI.fonte(8, "bold"))
+        self._desenhar_mini(cab, 109, 48, 44)
 
         grupos = [("Assistente", [("geral", "Geral"), ("voz", "Voz e áudio"), ("escuta", "Escuta e ativação"),
                                   ("aparencia", "Aparência")]),
@@ -179,15 +175,15 @@ class Configuracoes(PaginasConfig):
             "sobre": "Versão, registro de atividade e comandos de voz.",
         }
         # cartão "Orion online" com a onda de áudio, no pé do menu
-        self.cartao_status = tk.Canvas(lateral, height=104, bg=LATERAL, highlightthickness=0)
+        self.cartao_status = tk.Canvas(lateral, height=46, bg=LATERAL, highlightthickness=0)
         self.cartao_status.pack(side="bottom", fill="x", padx=14, pady=(6, 14))
         self.cartao_status.bind("<Configure>", lambda e: self._desenhar_status())
-        self._onda_fase = 0.0
+        self._t_pausa = getattr(self, "_t_pausa", None)   # ao recriar, o relógio que já roda continua
         self.nav = Navegacao(lateral, grupos, self.acento, orion_tema.tema().get("acento2", self.acento), self.mostrar)
         self.nav.pack(fill="x", pady=(2, 0))
 
         def caber(e):        # janela baixa: o menu vale mais que o cartão de status
-            cabe = e.height >= 160 + int(self.nav["height"]) + 124
+            cabe = e.height >= 160 + int(self.nav["height"]) + 66
             if cabe != bool(self.cartao_status.winfo_ismapped()):
                 if cabe:
                     self.cartao_status.pack(side="bottom", fill="x", padx=14, pady=(6, 14), before=self.nav)
@@ -222,7 +218,6 @@ class Configuracoes(PaginasConfig):
         self._cache = {}
         self._mt = self._mtimes()
         self.mostrar(pagina)
-        self._animar_onda()
         top.after(150, lambda: (top.lift(), top.focus_force()))
 
     # ---------- janela ----------
@@ -267,49 +262,33 @@ class Configuracoes(PaginasConfig):
         self.top.after(10, lambda: self.salvo("Tudo salvo"))
 
     def _desenhar_status(self):
+        """Pé do menu: só o nome e a versão (e "Escuta pausada" embaixo, se estiver pausada)."""
         c = self.cartao_status
-        W, H = c.winfo_width(), c.winfo_height()
-        if W < 40:
+        if c.winfo_width() < 40:
             return
         c.delete("all")
-        ret_arredondado(c, 0, 0, W - 1, H - 1, 12, fill=CARTAO, outline=BORDA)
-        self._barras_onda = []
-        n = max(10, int((W - 28) / 5))
-        for i in range(n):
-            x = 14 + i * 5
-            self._barras_onda.append(c.create_line(x, 40, x, 40, fill=self.acento, width=2, capstyle="round"))
-        c.create_oval(16, 69, 25, 78, fill="#4ade80", outline="", tags="ponto")
-        c.create_text(32, 73, text="", anchor="w", fill=TEXTO, font=UI.fonte(10, "bold"), tags="estado")
-        c.create_text(32, 91, text="", anchor="w", fill=TEXTO3, font=UI.fonte(8), tags="dica")
-        self._onda(True)
+        c.create_text(8, 16, text=config.NOME_ASSISTENTE.upper(), anchor="w", fill=TEXTO, font=UI.titulo(12), tags="nome")
+        texto_v = f"v{J.CAMINHOS.VERSAO}"
+        x = c.bbox("nome")[2] + 8
+        wv = tkfont.Font(font=UI.fonte(8, "bold")).measure(texto_v) + 14
+        ret_arredondado(c, x, 8, x + wv, 25, 8, fill=orion_tema.mistura(LATERAL, self.acento, 0.18), outline="")
+        c.create_text(x + wv / 2, 16.5, text=texto_v, fill=self.acento, font=UI.fonte(8, "bold"))
+        c.create_text(8, 36, text="", anchor="w", fill=TEXTO3, font=UI.fonte(8), tags="dica")
+        self._ver_pausa()
 
-    def _onda(self, forcar=False):
-        """Ondinha de áudio: barras com alturas que mudam devagar (só coords, nada é recriado)."""
-        import math
-        c = self.cartao_status
-        pausado = bool(getattr(self.E, "pausado", False))
-        if forcar or not pausado:
-            f, n = self._onda_fase, len(getattr(self, "_barras_onda", []))
-            for i, item in enumerate(self._barras_onda):
-                u = i / max(1, n - 1)
-                env = math.sin(math.pi * u) ** 1.5           # mais alta no meio
-                a = 0.15 + 0.85 * env * (0.55 + 0.45 * math.sin(f * 1.7 + i * 0.55) * math.sin(f * 0.9 + i * 0.23))
-                h = 2 + (0 if pausado else 24 * abs(a))
-                x = c.coords(item)[0]
-                c.coords(item, x, 38 - h / 2, x, 38 + h / 2)
-                c.itemconfigure(item, fill=orion_tema.mistura(CARTAO, self.acento, 0.35 + 0.65 * env))
-        c.itemconfigure("ponto", fill="#e8b04a" if pausado else "#4ade80")
-        c.itemconfigure("estado", text="Escuta pausada" if pausado else f"{config.NOME_ASSISTENTE} online")
-        c.itemconfigure("dica", text="Ative em Geral > Pausar escuta" if pausado else "Pronto para ajudar!")
-
-    def _animar_onda(self):
+    def _ver_pausa(self):
+        """Confere a pausa da escuta 1x por segundo (só troca um texto)."""
         try:
-            if self.top.winfo_viewable():
-                self._onda_fase += 0.09
-                self._onda()
-            self.top.after(50, self._animar_onda)
+            pausado = bool(getattr(self.E, "pausado", False))
+            self.cartao_status.itemconfigure("dica", text="Escuta pausada" if pausado else "")
+            if self._t_pausa is None:
+                self._t_pausa = self.top.after(1000, self._repetir_pausa)
         except (tk.TclError, AttributeError):
             pass
+
+    def _repetir_pausa(self):
+        self._t_pausa = None
+        self._ver_pausa()
 
     def recriar(self, pagina=None):
         """Monta a janela de novo, no mesmo lugar (ex.: o tema mudou e as cores de tudo mudam junto)."""
