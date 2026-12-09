@@ -415,8 +415,9 @@ impl App {
         }
         let pos = |k: &str, ordem: &Vec<String>| ordem.iter().position(|o| o == k).unwrap_or(usize::MAX);
         apps.sort_by_key(|b| pos(&b.chave, &self.ordem));
-        let mut esquerda = fixos;
-        esquerda.extend(apps);
+        // GNOME: o botão de "mostrar aplicativos" fica no fim do dock
+        let (mut esquerda, resto) = if self.dock() && self.gnome() { (apps, fixos) } else { (fixos, apps) };
+        esquerda.extend(resto);
         if topo() && self.cfg.topo_mostrar_app {
             self.atualizar_titulo(fg);
             let (lt, _) = tela::medir(&self.titulo_app, self.fonte_titulo);
@@ -428,6 +429,7 @@ impl App {
         for b in esquerda.iter_mut() {
             let larg = match b.alvo {
                 Alvo::Titulo => b.rc.right,
+                Alvo::Iniciar if topo() && self.gnome() => tela::medir("Atividades", self.fonte_titulo).0 + self.px(24),
                 Alvo::Iniciar | Alvo::Orion => larg_icone,
                 Alvo::Janela(_) if self.cfg.mostrar_rotulos => larg_rot,
                 _ => larg_icone,
@@ -452,7 +454,13 @@ impl App {
         if larg_area > 0 {
             direita.push(caixa("area", Alvo::AreaDeTrabalho, x, rc.right));
         }
-        if larg_relogio > 0 {
+        if larg_relogio > 0 && topo() && self.gnome() {
+            // GNOME: relógio no meio da barra de cima
+            let l = (rc.right - larg_relogio) / 2;
+            let mut b = caixa("relogio", Alvo::Relogio, l, l + larg_relogio);
+            b.ativo = calendario::aberto();
+            direita.push(b);
+        } else if larg_relogio > 0 {
             let mut b = caixa("relogio", Alvo::Relogio, x - larg_relogio, x);
             b.ativo = calendario::aberto();
             direita.push(b);
@@ -489,7 +497,7 @@ impl App {
             direita.push(b);
             x -= l;
         }
-        let limite = x - self.px(8);
+        let limite = if topo() && self.gnome() && larg_relogio > 0 { (rc.right - larg_relogio) / 2 - self.px(8) } else { x - self.px(8) };
         let mut inicio = if self.cfg.alinhamento == "centro" { ((rc.right - total) / 2).max(0) } else { 0 };
         if inicio + total > limite {
             inicio = 0;

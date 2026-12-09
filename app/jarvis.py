@@ -2246,11 +2246,12 @@ FUNCOES["ajustar_barra"] = BARRA.ajustar_barra
 FERRAMENTAS.append({"type": "function", "function": {
     "name": "barra_de_tarefas",
     "description": "Liga/desliga a barra de tarefas do Orion (troca a do Windows) e muda o estilo dela: win10, win11, "
-                   "classico (com o nome das janelas) ou dock (dock embaixo com ampliação e barra em cima). "
+                   "classico (com o nome das janelas), dock (dock embaixo com ampliação e barra em cima), gnome (barra em "
+                   "cima com o relógio no meio e dock embaixo), kde (painel flutuante) ou minimal (só uma pílula com os ícones). "
                    "\"Ativa o estilo Dock\" = acao ligar, estilo dock.",
     "parameters": {"type": "object", "properties": {
         "acao": {"type": "string", "enum": ["ligar", "desligar"]},
-        "estilo": {"type": "string", "enum": ["", "win10", "win11", "classico", "dock"]}}, "required": ["acao"]}}})
+        "estilo": {"type": "string", "enum": ["", "win10", "win11", "classico", "dock", "gnome", "kde", "minimal"]}}, "required": ["acao"]}}})
 FERRAMENTAS.append(_f(
     "ajustar_barra", "Muda UMA opção da barra de tarefas/dock do Orion. Sem opcao, lista as opções e valores atuais "
     "(use isso se não souber o nome). Exemplos: opacidade (0-255 ou '80%'), altura, tamanho_icone, flutuante, "

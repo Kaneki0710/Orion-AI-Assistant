@@ -346,7 +346,8 @@ pub(crate) fn menu_monitor_config() {
 }
 pub(crate) fn clique(hwnd: HWND, alvo: Alvo) {
     match alvo {
-        Alvo::Iniciar if topo() => menu_perfil(hwnd),
+        // barra de cima: no GNOME é o "Atividades" (abre o Iniciar); no Dock é a foto da conta
+        Alvo::Iniciar if topo() && !com_app(|a| a.gnome()).unwrap_or(false) => menu_perfil(hwnd),
         Alvo::Iniciar => abrir_menu_iniciar(),
         Alvo::Orion => {
             let teclas = com_app(|a| atalho(&a.cfg.atalho_orion)).unwrap_or_default();
@@ -532,12 +533,12 @@ pub(crate) fn clique_direito(hwnd: HWND, alvo: Option<Alvo>) {
             let c = com_app(|a| a.cfg.clone()).unwrap_or_default();
             let ocultos = c.ocultos.clone();
             let mut v = vec![
-                I::sub("Estilo", "\u{E771}", vec![I::marca(30, "Windows 10", c.estilo == "win10" && !c.mostrar_rotulos),
+                I::sub("Estilo", "\u{E771}", vec![I::marca(30, "Windows 10", c.estilo == "win10" && !c.mostrar_rotulos && !c.flutuante),
                        I::marca(31, "Windows 11", c.estilo == "win11"), I::marca(32, "Clássico (com nomes)", c.estilo == "win10" && c.mostrar_rotulos),
                        I::marca(37, "Dock (com barra em cima)", c.estilo == "dock"), I::separador(),
-                       I::marca(38, "GNOME", c.menu_formato == "gnome" && c.posicao == "cima"),
-                       I::marca(39, "KDE Plasma", c.menu_formato == "kde" && c.flutuante),
-                       I::marca(47, "Minimal (só pesquisa)", c.menu_formato == "pesquisa" && c.estilo != "dock")]),
+                       I::marca(38, "GNOME", c.estilo == "gnome"),
+                       I::marca(39, "KDE Plasma", c.estilo == "win10" && c.flutuante),
+                       I::marca(47, "Minimal", c.estilo == "minimal")]),
                 I::sub("Menu Iniciar", "\u{E8FC}", vec![I::marca(70, "Windows 11", c.menu_formato == "win11" || c.menu_formato.is_empty()),
                        I::marca(71, "Windows 10 (lista e blocos)", c.menu_formato == "win10"), I::marca(72, "Só pesquisa", c.menu_formato == "pesquisa"),
                        I::marca(73, "GNOME (tela cheia)", c.menu_formato == "gnome"), I::marca(74, "KDE (categorias)", c.menu_formato == "kde")]),

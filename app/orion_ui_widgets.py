@@ -551,7 +551,8 @@ class GradeTemas(tk.Canvas):
             self.configure(height=H)
         self.delete("all")
         self.caixas = []
-        nomes_estilo = {"dock": "Dock", "win11": "Windows 11", "win10": "Windows 10", "classico": "Clássico"}
+        nomes_estilo = {"dock": "Dock", "win11": "Windows 11", "win10": "Windows 10", "classico": "Clássico",
+                        "gnome": "GNOME", "minimal": "Minimal"}
         for i, t in enumerate(self.temas):
             x0, y0 = (i % cols) * (L + E), (i // cols) * (A + E) + 1
             x1, y1 = x0 + L, y0 + A
@@ -574,7 +575,7 @@ class GradeTemas(tk.Canvas):
             destaque = t.get("cor_destaque", self.acento)
             estilo = self.estilo_atual or t.get("estilo", "win10")
             n, tam = 5, 9
-            if estilo == "dock":
+            if estilo in ("dock", "gnome", "minimal"):
                 bw = n * (tam + 5) + 10
                 bx0 = (px0 + px1) / 2 - bw / 2
                 ret_arredondado(self, bx0, py1 - 22, bx0 + bw, py1 - 5, 6, fill=cor_barra, outline="", stipple=pont)

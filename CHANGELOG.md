@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.0.3 (09/12/2026)
+**Correções e melhorias**
+- Estilos da barra arrumados (Windows 10, Windows 11, Clássico, KDE, Dock, GNOME e Minimal): cada um limpa o que sobrou do anterior
+- GNOME: barra de cima com Atividades e relógio no meio, dock embaixo e menu Iniciar do GNOME corrigido
+- Escolher um estilo não desliga mais o "esconder dock"
+- Estilos de barra normal não herdam mais a transparência do dock
+- O menu Iniciar não reordena mais as janelas a cada quadro (menos travadas)
+- Configurações: o estilo do menu Iniciar fica dentro da subpágina Estilo; a opção "Estilo pronto" saiu
+- Por voz, o Orion também troca para os estilos GNOME, KDE e Minimal
+
 ## v1.0.1 (09/12/2026)
 **Novidades**
 - 📶 **Conectar no Wi-Fi com senha pelo próprio painel**: na lista de redes, ao escolher uma rede nova, o painel pede a senha (com botão para ver a senha e Ctrl+V para colar) e conecta. Senha errada é avisada e a rede não fica salva; redes abertas conectam direto

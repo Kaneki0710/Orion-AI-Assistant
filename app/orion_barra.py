@@ -23,51 +23,59 @@ WM_FECHAR = 0x8000 + 2
 SEM_JANELA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MODOS = {"dormindo": 0, "ouvindo": 1, "pensando": 2, "falando": 3}
 
+# Estilos da barra (iguais aos de `usar_preset` em barra/src/config.rs). Cada um define tudo o que muda o
+# jeito da barra, senão sobra coisa do estilo anterior (cantos, pontinho, flutuante...). As chaves menu_* são
+# o Iniciar que combina com o estilo: só a voz e os plugins usam (`aplicar_preset`); a tela de Estilo usa
+# `aplicar_estilo_barra`, que deixa o Iniciar como está.
+_BASE = {"mostrar_rotulos": False, "posicao": "baixo", "flutuante": False, "indicador": "linha",
+         "dock_sem_topo": False, "dock_lado": "baixo", "opacidade": 255}
 PRESETS = {
+    # Windows 10: reta, colada na borda, linha embaixo dos apps abertos
     "win10": {
-        "estilo": "win10", "alinhamento": "esquerda", "altura": 40, "mostrar_rotulos": False, "cantos": 0,
-        "tamanho_icone": 24, "cor_fundo": "#101010", "cor_botao_hover": "#2b2b2b", "cor_botao_ativo": "#333333",
-        "mostrar_data": True, "menu_posicao": "barra", "menu_formato": "win11", "posicao": "baixo", "flutuante": False,
+        **_BASE, "estilo": "win10", "alinhamento": "esquerda", "altura": 40, "cantos": 0, "tamanho_icone": 24,
+        "cor_fundo": "#101010", "cor_botao_hover": "#2b2b2b", "cor_botao_ativo": "#333333", "linha_topo": False,
+        "mostrar_data": True, "menu_posicao": "barra", "menu_formato": "win10",
     },
     "win11": {
-        "estilo": "win11", "alinhamento": "centro", "altura": 48, "mostrar_rotulos": False, "cantos": 4,
-        "tamanho_icone": 24, "cor_fundo": "#1c1c1c", "cor_botao_hover": "#2d2d2d", "cor_botao_ativo": "#2d2d2d",
-        "mostrar_data": True, "menu_posicao": "centro", "menu_formato": "win11", "posicao": "baixo", "flutuante": False,
+        **_BASE, "estilo": "win11", "alinhamento": "centro", "altura": 48, "cantos": 4, "tamanho_icone": 24,
+        "cor_fundo": "#1c1c1c", "cor_botao_hover": "#2d2d2d", "cor_botao_ativo": "#2d2d2d", "linha_topo": True,
+        "mostrar_data": True, "menu_posicao": "centro", "menu_formato": "win11",
     },
     "classico": {
-        "estilo": "win10", "alinhamento": "esquerda", "altura": 40, "mostrar_rotulos": True, "cantos": 0,
+        **_BASE, "estilo": "win10", "alinhamento": "esquerda", "altura": 40, "mostrar_rotulos": True, "cantos": 0,
         "tamanho_icone": 20, "cor_fundo": "#101010", "cor_botao_hover": "#2b2b2b", "cor_botao_ativo": "#383838",
-        "mostrar_data": True, "menu_posicao": "barra", "menu_formato": "win10", "menu_cantos": 0, "posicao": "baixo",
-        "flutuante": False,
+        "linha_topo": False, "mostrar_data": True, "menu_posicao": "barra", "menu_formato": "win10",
     },
-    # dock embaixo (com ampliação) + barra em cima; o mesmo que o preset "dock" da barra (main.rs)
+    # dock embaixo (com ampliação) + barra em cima
     "dock": {
-        "estilo": "dock", "alinhamento": "centro", "altura": 58, "mostrar_rotulos": False, "cantos": 8,
-        "tamanho_icone": 40, "cor_fundo": "#1e1f26", "cor_botao_hover": "#2e2f38", "cor_botao_ativo": "#2e2f38",
-        "mostrar_data": True, "menu_posicao": "centro", "cantos_barra": 18, "margem": 6, "opacidade": 210,
-        "indicador": "ponto", "linha_topo": True, "mac_ampliar": True, "menu_formato": "pesquisa",
+        **_BASE, "estilo": "dock", "alinhamento": "centro", "altura": 58, "cantos": 8, "tamanho_icone": 40,
+        "cor_fundo": "#1e1f26", "cor_botao_hover": "#2e2f38", "cor_botao_ativo": "#2e2f38", "cantos_barra": 18,
+        "margem": 6, "opacidade": 210, "indicador": "ponto", "linha_topo": True, "mac_ampliar": True,
+        "mostrar_data": True, "menu_posicao": "centro", "menu_formato": "pesquisa",
     },
-    # GNOME: barra fininha em cima, Iniciar em tela cheia (igual ao preset "gnome" da barra, config.rs)
+    # GNOME: barra preta em cima (Atividades, relógio no meio, bandeja) + dock embaixo sem ampliar
     "gnome": {
-        "estilo": "win11", "posicao": "cima", "alinhamento": "centro", "altura": 32, "mostrar_rotulos": False,
-        "cantos": 6, "tamanho_icone": 20, "flutuante": False, "cor_fundo": "#000000", "cor_botao_hover": "#2a2a2a",
-        "cor_botao_ativo": "#333333", "indicador": "ponto", "menu_formato": "gnome", "menu_posicao": "centro", "menu_cantos": 12,
+        **_BASE, "estilo": "gnome", "alinhamento": "centro", "altura": 56, "cantos": 10, "tamanho_icone": 36,
+        "cor_fundo": "#141414", "cor_botao_hover": "#3a3a3a", "cor_botao_ativo": "#3a3a3a", "cantos_barra": 16,
+        "margem": 6, "opacidade": 235, "indicador": "ponto", "linha_topo": False, "mac_ampliar": False,
+        "topo_altura": 28, "menu_formato": "gnome", "menu_posicao": "centro", "menu_cantos": 12,
     },
-    # KDE Plasma: painel flutuante embaixo, Iniciar com categorias
+    # KDE Plasma: painel flutuante embaixo
     "kde": {
-        "estilo": "win10", "posicao": "baixo", "alinhamento": "esquerda", "altura": 44, "mostrar_rotulos": False,
-        "cantos": 6, "tamanho_icone": 24, "flutuante": True, "margem": 6, "cantos_barra": 10, "cor_fundo": "#1b1e24",
-        "cor_botao_hover": "#2c313a", "cor_botao_ativo": "#323844", "indicador": "linha", "menu_formato": "kde",
-        "menu_posicao": "barra", "menu_cantos": 8, "menu_largura": 640, "menu_altura": 560,
+        **_BASE, "estilo": "win10", "alinhamento": "esquerda", "altura": 44, "cantos": 6, "tamanho_icone": 24,
+        "flutuante": True, "margem": 6, "cantos_barra": 10, "cor_fundo": "#1b1e24", "cor_botao_hover": "#2c313a",
+        "cor_botao_ativo": "#323844", "linha_topo": True, "menu_formato": "kde", "menu_posicao": "barra",
+        "menu_cantos": 8, "menu_largura": 640, "menu_altura": 560,
     },
-    # Minimal: barra centralizada e flutuante; o Iniciar é só a pesquisa
+    # Minimal: só uma pílula pequena no meio, do tamanho dos ícones
     "minimal": {
-        "estilo": "win11", "posicao": "baixo", "alinhamento": "centro", "altura": 44, "mostrar_rotulos": False,
-        "cantos": 8, "tamanho_icone": 22, "flutuante": True, "margem": 8, "cantos_barra": 14, "cor_fundo": "#141414",
-        "cor_botao_hover": "#262626", "cor_botao_ativo": "#2e2e2e", "indicador": "ponto", "menu_formato": "pesquisa",
-        "menu_posicao": "centro", "menu_cantos": 14,
+        **_BASE, "estilo": "minimal", "alinhamento": "centro", "altura": 48, "cantos": 8, "tamanho_icone": 26,
+        "cor_fundo": "#161616", "cor_botao_hover": "#262626", "cor_botao_ativo": "#2e2e2e", "cantos_barra": 14,
+        "margem": 10, "opacidade": 235, "indicador": "ponto", "linha_topo": True, "mac_ampliar": False,
+        "menu_formato": "pesquisa", "menu_posicao": "centro", "menu_cantos": 14,
     },
 }
+ESTILOS_DOCK = ("dock", "gnome", "minimal")     # estilos em que a barra de baixo é um dock
 PADRAO = {
     **PRESETS["win10"], "posicao": "baixo", "largura_botao": 170, "cor_destaque": "#60cdff", "cor_texto": "#ffffff",
     "opacidade": 255, "botao_iniciar": True, "orion_na_barra": True, "mostrar_relogio": True,
@@ -132,8 +140,10 @@ _FORMA_BARRA = ("estilo", "posicao", "alinhamento", "mostrar_rotulos", "flutuant
 def estilo_barra_atual(b=None):
     """Qual estilo pronto tem a barra igual à de agora (None = personalizada)."""
     b = b or ler()
-    if b.get("estilo") in ("dock", "mac"):
-        return "dock"           # o dock arruma posição e tamanho sozinho
+    if b.get("estilo") == "mac":
+        return "dock"
+    if b.get("estilo") in ESTILOS_DOCK:
+        return b["estilo"]      # o dock arruma posição e tamanho sozinho
     for nome, p in PRESETS.items():
         if all(p.get(k, PADRAO.get(k)) == b.get(k) for k in _FORMA_BARRA):
             return nome
@@ -303,7 +313,8 @@ def ao_iniciar_orion():
             pass
 
 
-NOMES_ESTILO = {"win10": "Windows 10", "win11": "Windows 11", "classico": "clássico", "dock": "Dock"}
+NOMES_ESTILO = {"win10": "Windows 10", "win11": "Windows 11", "classico": "clássico", "dock": "Dock", "gnome": "GNOME",
+                "kde": "KDE Plasma", "minimal": "Minimal"}
 
 # opções que o Orion pode mudar por voz (as listas, como apps fixados, ficam de fora)
 OPCOES_VOZ = {k: v for k, v in PADRAO.items() if isinstance(v, (bool, int, float, str))
@@ -351,7 +362,8 @@ def barra_de_tarefas(acao="ligar", estilo=""):
     if estilo:
         e = estilo.lower().replace(" ", "")
         nome = ("dock" if "mac" in e or "dock" in e else "win11" if "11" in e
-                else "classico" if "class" in e or "rotul" in e else "win10")
+                else "classico" if "class" in e or "rotul" in e else "gnome" if "gnome" in e
+                else "kde" if "kde" in e or "plasma" in e else "minimal" if "minim" in e else "win10")
         aplicar_preset(nome)
         msgs.append(f"Estilo {NOMES_ESTILO[nome]} aplicado.")
     if a.startswith(("desl", "tira", "fecha", "remove", "volta")):

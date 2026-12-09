@@ -272,6 +272,7 @@ struct Menu {
     lista_lh: i32,
     lista_alt: i32,
     reserva_baixo: i32,      // GNOME: espaço da barra/dock embaixo (ela fica por cima do menu)
+    reserva_cima: i32,       // GNOME: espaço da barra de cima
     hover: Option<Alvo>,
     anim: Vec<(Alvo, f32)>,
     areas: Vec<(Alvo, RECT)>,
@@ -362,15 +363,31 @@ fn suave(k: f32) -> f32 {
     1.0 - (1.0 - k.clamp(0.0, 1.0)).powi(3)
 }
 
+/// A barra/dock e a barra de cima ficam na frente do menu (sem pegar o foco): o menu nunca cobre as barras.
+/// Chamar depois de dar o foco ao menu (senão ele volta para cima delas).
+fn barras_na_frente() {
+    unsafe {
+        if let Some(b) = crate::com_app(|a| a.hwnd) {
+            SetWindowPos(b, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        let classe = w("OrionBarraTopo");
+        let mut h = FindWindowExW(0, 0, classe.as_ptr(), std::ptr::null());
+        while h != 0 {
+            SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            h = FindWindowExW(0, h, classe.as_ptr(), std::ptr::null());
+        }
+    }
+}
+
 /// Área útil do monitor onde a barra está: (sem a própria barra, só sem o que reservou espaço na tela).
-fn area_do_monitor(barra: &RECT) -> (RECT, RECT) {
+fn area_do_monitor(barra: &RECT) -> (RECT, RECT, RECT) {
     unsafe {
         let mon = MonitorFromRect(barra, MONITOR_DEFAULTTONEAREST);
         let mut mi: MONITORINFO = std::mem::zeroed();
         mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
         if GetMonitorInfoW(mon, &mut mi) == 0 {
             let r = RECT { left: barra.left, top: 0, right: barra.right, bottom: barra.top.max(600) };
-            return (r, r);
+            return (r, r, r);
         }
         let mut r = mi.rcWork;
         // a barra do Orion pode não ter reservado espaço: tira ela de qualquer jeito
@@ -379,7 +396,7 @@ fn area_do_monitor(barra: &RECT) -> (RECT, RECT) {
         } else if barra.top <= mi.rcMonitor.top + 2 {
             r.top = r.top.max(barra.bottom);
         }
-        (r, mi.rcWork)
+        (r, mi.rcWork, mi.rcMonitor)
     }
 }
 
@@ -425,16 +442,23 @@ pub fn alternar(barra: &RECT, ancora_x: i32, esc: f32, op: Opcoes, glifos_face: 
         };
         RegisterClassW(&wc);
         let margem = (10.0 * esc) as i32;
-        let (area, util) = area_do_monitor(barra);
-        // GNOME cobre a tela toda; a barra (ou o dock) fica por cima e a grade deixa o espaço dela embaixo
-        let reserva_baixo = (util.bottom - area.bottom).max(0);
+        let (area, _util, tela) = area_do_monitor(barra);
+        let reserva_baixo = (tela.bottom - area.bottom).max(0);
+        let reserva_cima = (area.top - tela.top).max(0);
         let em_cima = barra.top <= area.top + 2 && barra.bottom < area.top + 200 && barra.top < 200;
         let (x, y, larg, alt) = match op.formato.as_str() {
-            "gnome" => (util.left - SOMBRA, util.top - SOMBRA, util.right - util.left + 2 * SOMBRA, util.bottom - util.top + 2 * SOMBRA),
+            "gnome" => (tela.left - SOMBRA, tela.top - SOMBRA, tela.right - tela.left + 2 * SOMBRA, tela.bottom - tela.top + 2 * SOMBRA),
             "pesquisa" => {
                 let larg = (op.largura.clamp(480, 900) as f32 * esc) as i32 + 2 * SOMBRA;
                 let alt = (((58 + 8 * 44 + 26) as f32) * esc) as i32 + 2 * SOMBRA;
                 (area.left + (area.right - area.left - larg) / 2, area.top + (area.bottom - area.top) / 5 - SOMBRA, larg, alt)
+            }
+            // Windows 10: colado na barra e no canto dela (sem vão), igual ao Iniciar do Win 10
+            "win10" if !op.centro => {
+                let larg = (op.largura.clamp(420, 900) as f32 * esc) as i32 + 2 * SOMBRA;
+                let alt = (op.altura.clamp(420, 900) as f32 * esc) as i32 + 2 * SOMBRA;
+                let y = if em_cima { barra.bottom - SOMBRA } else { barra.top - alt + SOMBRA };
+                (barra.left - SOMBRA, y, larg, alt)
             }
             _ => {
                 let larg = (op.largura.clamp(420, 900) as f32 * esc) as i32 + 2 * SOMBRA;
@@ -496,6 +520,7 @@ pub fn alternar(barra: &RECT, ancora_x: i32, esc: f32, op: Opcoes, glifos_face: 
             lista_lh: px(40.0),
             lista_alt: px(360.0),
             reserva_baixo,
+            reserva_cima,
             hover: None,
             anim: vec![],
             areas: vec![],
@@ -530,14 +555,9 @@ pub fn alternar(barra: &RECT, ancora_x: i32, esc: f32, op: Opcoes, glifos_face: 
         MENU.with(|c| *c.borrow_mut() = Some(m));
         com(|m| m.desenhar());
         ShowWindow(hwnd, SW_SHOW);
-        if gnome {
-            // a barra/dock volta para a frente do menu (sem pegar o foco), como o dash do GNOME
-            if let Some(b) = crate::com_app(|a| a.hwnd) {
-                SetWindowPos(b, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            }
-        }
         SetForegroundWindow(hwnd);
         SetFocus(hwnd);
+        barras_na_frente();
         animar(hwnd);
         SetTimer(hwnd, 2, 530, None); // cursor da pesquisa piscando
     }
@@ -770,9 +790,14 @@ impl Menu {
     }
 
     /// Só mexe a janela (sem redesenhar nada dentro) — usado nos quadros de abrir/fechar.
-    fn mover(&self) {
+    fn mover(&mut self) {
         let (d, a) = self.janela_animada();
         Tela::mover(self.hwnd, self.pos.0, self.pos.1 + d, a);
+        // o desfoque de trás acompanha (senão ele fica parado onde o menu começou a deslizar, em cima da barra)
+        let raio = if matches!(self.formato(), "gnome" | "win10") { 0 } else { self.px(self.op.cantos_menu.clamp(0, 24) as f32) };
+        let ap = self.altura_painel();
+        // (o vidro entra logo atrás do menu: as barras, já postas na frente ao abrir, continuam na frente)
+        self.vidro.painel(self.hwnd, self.pos.0 + SOMBRA, self.pos.1 + d + SOMBRA, self.tam.0 - 2 * SOMBRA, ap, raio);
     }
 
     fn cores(&self) -> (u32, u32, u32, u32) {
@@ -1000,16 +1025,20 @@ impl Menu {
         let (desloc_janela, alfa) = self.janela_animada();
         let (fundo, txt, _txt2, hover_c) = self.cores();
         let formato = self.formato().to_string();
-        let raio = if formato == "gnome" { 0.0 } else { self.px(self.op.cantos_menu.clamp(0, 24) as f32) as f32 };
+        // GNOME (tela cheia) e Windows 10 são retos
+        let raio = if formato == "gnome" || formato == "win10" { 0.0 } else { self.px(self.op.cantos_menu.clamp(0, 24) as f32) as f32 };
         let opac = (self.op.opacidade.max(60) as f32 / 255.0).min(0.985);
         let ap = self.altura_painel();
         let (x0, y0, x1, y1) = (SOMBRA as f32, SOMBRA as f32, (larg - SOMBRA) as f32, (SOMBRA + ap) as f32);
         if self.base.is_empty() || self.base_alt != ap {
             t.limpar();
             if formato != "gnome" {
+                // Windows 10 encostado na barra: a sombra não cai em cima dela (nem pega os cliques dela)
+                let colado = formato == "win10" && !self.op.centro;
                 for s in (1..=SOMBRA).rev() {
                     let a = 0.11 * (1.0 - s as f32 / SOMBRA as f32).powi(2);
-                    t.caixa(x0 - s as f32 * 0.5, y0 - s as f32 * 0.2, x1 + s as f32 * 0.5, y1 + s as f32 * 0.8, raio + s as f32, 0, a);
+                    let (cima, baixo) = if !colado { (s as f32 * 0.2, s as f32 * 0.8) } else if self.em_cima { (0.0, s as f32 * 0.8) } else { (s as f32 * 0.2, 0.0) };
+                    t.caixa(x0 - s as f32 * 0.5, y0 - cima, x1 + s as f32 * 0.5, y1 + baixo, raio + s as f32, 0, a);
                 }
             }
             t.caixa(x0, y0, x1, y1, raio, fundo, if formato == "gnome" { opac.min(0.93) } else { opac });
@@ -1157,6 +1186,7 @@ impl Menu {
     fn desenhar_gnome(&mut self, t: &mut Tela, bx0: i32, by0: i32, bx1: i32, by1: i32) {
         let cx = (bx0 + bx1) / 2;
         let bw = self.px(440.0).min(bx1 - bx0 - self.px(40.0));
+        let by0 = by0 + self.reserva_cima;
         let caixa = RECT { left: cx - bw / 2, top: by0 + self.px(36.0), right: cx + bw / 2, bottom: by0 + self.px(36.0 + 42.0) };
         self.caixa_busca(t, caixa, self.px(21.0) as f32, "Digite para pesquisar", false);
         let er = RECT { left: bx1 - self.px(64.0), top: by0 + self.px(20.0), right: bx1 - self.px(20.0), bottom: by0 + self.px(64.0) };

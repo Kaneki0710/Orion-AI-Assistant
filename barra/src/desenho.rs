@@ -89,6 +89,16 @@ impl App {
             };
             let encolhe = 1.0 - 0.12 * a.press;
             match alvo {
+                Alvo::Iniciar if topo() && self.gnome() => {
+                    // GNOME: "Atividades" (abre o Iniciar em tela cheia)
+                    let f = a.hover.max(if menu::aberto() { 1.0 } else { 0.0 });
+                    if f > 0.01 {
+                        let r = (af - self.px(8) as f32) / 2.0;
+                        t.caixa(x0 + self.px(4) as f32, self.px(4) as f32, x1 - self.px(4) as f32, af - self.px(4) as f32, r, hover_c, f * 0.9);
+                    }
+                    let rr = RECT { left: x0 as i32, top: 0, right: x1 as i32, bottom: alt };
+                    t.texto("Atividades", self.fonte_titulo, rr, 1, texto, 1.0);
+                }
                 Alvo::Iniciar if topo() => {
                     // barra de cima: o botão é a foto da conta (abre o menu do perfil)
                     fundo_botao(&mut t);
@@ -145,15 +155,17 @@ impl App {
                     if aberto && !sendo_arrastado {
                         let lh = self.px(if win11 { 3 } else { 2 }) as f32;
                         let ponto = self.cfg.indicador == "ponto";
+                        // Windows 10: linha reta embaixo do botão inteiro (um pouco mais curta com o app fora de foco)
                         let (pequeno, grande) = if ponto { (lh * 1.6, lh * 1.6 + self.px(8) as f32) }
                                                 else if win11 { (self.px(6) as f32, self.px(16) as f32) }
-                                                else { let l = x1 - x0 - if com_rotulo { 0.0 } else { self.px(10) as f32 }; (l * 0.55, l) };
+                                                else { let l = x1 - x0 - self.px(2) as f32; (l - self.px(8) as f32, l) };
                         let lw = pequeno + (grande - pequeno) * a.ativo.max(a.hover * 0.4);
                         let altura_ind = if ponto { lh * 1.6 } else { lh };
                         let lx = (x0 + x1 - lw) / 2.0;
                         let folga = if win11 || ponto { self.px(2) as f32 } else { 0.0 };
                         let ly = if em_cima { folga } else { af - altura_ind - folga };
-                        let c = misturar(misturar(texto, fundo, 0.45), destaque, a.ativo.max(if win11 { 0.0 } else { 0.6 }));
+                        let c = if !win11 && !ponto { destaque }
+                                else { misturar(misturar(texto, fundo, 0.45), destaque, a.ativo.max(if win11 { 0.0 } else { 0.6 })) };
                         t.caixa(lx, ly, lx + lw, ly + altura_ind, if win11 || ponto { altura_ind / 2.0 } else { 0.0 }, c, 1.0);
                     }
                 }
@@ -313,6 +325,24 @@ pub(crate) fn fonte_existe(nome: &str) -> bool {
         DeleteObject(f);
         ReleaseDC(0, dc);
         String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize]).eq_ignore_ascii_case(nome)
+    }
+}
+
+/// Fontes que vêm dentro dos plugins (plugins/<id>/fontes/*.ttf|otf): carregadas só para a barra (FR_PRIVATE),
+/// sem instalar no Windows. Cada arquivo entra uma vez; chamar de novo só pega as novas (plugin instalado agora).
+pub(crate) fn carregar_fontes_plugins() {
+    thread_local!(static CARREGADAS: RefCell<std::collections::HashSet<std::path::PathBuf>> = RefCell::default());
+    let Some(raiz) = std::env::current_exe().ok().and_then(|e| e.parent()?.parent().map(|p| p.join("plugins"))) else { return };
+    let Ok(plugins) = std::fs::read_dir(raiz) else { return };
+    for pl in plugins.flatten() {
+        let Ok(arqs) = std::fs::read_dir(pl.path().join("fontes")) else { continue };
+        for a in arqs.flatten() {
+            let c = a.path();
+            let ext = c.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+            if (ext == "ttf" || ext == "otf") && CARREGADAS.with(|s| s.borrow_mut().insert(c.clone())) {
+                unsafe { AddFontResourceExW(w(&c.to_string_lossy()).as_ptr(), FR_PRIVATE, std::ptr::null()); }
+            }
+        }
     }
 }
 

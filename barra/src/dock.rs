@@ -3,7 +3,12 @@ use super::*;
 
 impl App {
     pub(crate) fn estilo_dock(&self) -> bool {
-        self.cfg.estilo == "dock"
+        estilo_e_dock(&self.cfg.estilo)
+    }
+
+    /// Estilo GNOME: barra de cima (Atividades, relógio no meio, bandeja) + dock embaixo.
+    pub(crate) fn gnome(&self) -> bool {
+        self.cfg.estilo == "gnome"
     }
 
     /// Dock do estilo Dock (a barra de baixo, só com os apps).
@@ -21,7 +26,7 @@ impl App {
             c.mostrar_rotulos = false; c.substituir_barra_windows = false; c.mostrar_area_de_trabalho = false;
             c.menu_tecla_windows = false; // a tecla Windows fica com o dock (ele mostra o dock junto com a pesquisa)
             c.menu_posicao = "barra".into();
-        } else if c.estilo == "dock" {
+        } else if estilo_e_dock(&c.estilo) {
             c.posicao = "baixo".into(); c.flutuante = true; c.alinhamento = "centro".into(); c.mostrar_rotulos = false;
             c.mostrar_relogio = false; c.mostrar_bandeja = false; c.mostrar_setinha = false;
             c.mostrar_area_de_trabalho = false;
@@ -41,7 +46,8 @@ impl App {
         if topo() {
             return;
         }
-        let quer = self.estilo_dock() && !self.cfg.dock_sem_topo && match self.cfg.topo_monitores.as_str() {
+        // Minimal é só o dock (sem a barra de cima)
+        let quer = self.estilo_dock() && self.cfg.estilo != "minimal" && !self.cfg.dock_sem_topo && match self.cfg.topo_monitores.as_str() {
             "nenhum" => false,
             "todos" => true,
             _ => !extra(),
@@ -242,7 +248,7 @@ impl App {
             caixa_m(&mut t, lado, ee, px0, alt_j as f32 - self.px(2) as f32, px1, alt_j as f32, 0.0, fundo, 0.004);
         }
         // vidro (desfoque) só atrás do fundo do dock, não na janela inteira (que é larga e quase toda transparente)
-        let area_vidro = if self.cfg.efeito_vidro && self.descida < 0.999 && !self.escondida_tela_cheia {
+        let area_vidro = if self.cfg.efeito_vidro && self.descida < 0.999 && !self.escondida_tela_cheia && !menu::aberto() {
             let (a, b, c, d) = mapear(lado, ee, px0, y0, px1, y1);
             let (ox, oy) = self.pos_janela;
             Some((RECT { left: ox + a as i32, top: oy + b as i32, right: ox + c as i32, bottom: oy + d as i32 }, raio as i32))
@@ -267,6 +273,16 @@ impl App {
             let chao = y0 + (alt + base) / 2.0 + (1.0 - some) * alt * 0.6;
             let cy = chao - tam / 2.0;
             match b.alvo {
+                Alvo::Iniciar if self.gnome() => {
+                    // GNOME: "mostrar aplicativos" = grade de 3x3 pontinhos
+                    let c = misturar(texto, destaque, a.hover.max(if b.ativo { 1.0 } else { 0.0 }));
+                    let r = (tam * 0.075).max(1.5);
+                    let passo = tam * 0.3;
+                    for k in 0..9 {
+                        let (qx, qy) = (cx + ((k % 3) as f32 - 1.0) * passo, cy + ((k / 3) as f32 - 1.0) * passo);
+                        caixa_m(&mut t, lado, ee, qx - r, qy - r, qx + r, qy + r, r, c, 1.0);
+                    }
+                }
                 Alvo::Iniciar => {
                     let q = tam * 0.27;
                     let gap = (tam * 0.06).max(1.0);
@@ -351,6 +367,11 @@ impl App {
             None => v.borrow_mut().esconder(),
         });
     }
+}
+
+/// Estilos que usam o dock embaixo: Dock, GNOME (dock + barra de cima) e Minimal (só o dock).
+pub(crate) fn estilo_e_dock(estilo: &str) -> bool {
+    matches!(estilo, "dock" | "gnome" | "minimal")
 }
 
 /// Fecha uma barra filha pedindo com jeito (ela tira a reserva de espaço da tela ao sair; matar direto deixava

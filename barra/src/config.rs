@@ -5,7 +5,7 @@ use super::*;
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Config {
-    pub estilo: String,            // "win10" ou "win11" (preset)
+    pub estilo: String,            // "win10", "win11", "dock", "gnome" (dock + barra de cima) ou "minimal" (só o dock)
     pub posicao: String,           // "baixo" ou "cima"
     pub altura: i32,               // em pixels a 100% de escala
     pub alinhamento: String,       // "esquerda" ou "centro"
@@ -176,52 +176,52 @@ pub(crate) fn rgb(c: u32) -> (f32, f32, f32) {
 }
 
 impl App {
-    /// Os mesmos estilos prontos das Configurações do Orion.
+    /// Os mesmos estilos da barra das Configurações do Orion (orion_barra.PRESETS).
+    /// Só mexe na barra: o menu Iniciar é escolhido à parte.
     pub(crate) fn usar_preset(&mut self, nome: &str) {
         let c = &mut self.cfg;
+        // o que todo estilo define (senão sobra coisa do estilo anterior: cantos, pontinho, flutuante...)
+        let base = |c: &mut Config, estilo: &str, alinh: &str, altura: i32, icone: i32, cantos: i32, fundo: &str, hover: &str, ativo: &str| {
+            c.estilo = estilo.into(); c.alinhamento = alinh.into(); c.altura = altura; c.tamanho_icone = icone;
+            c.cantos = cantos; c.cor_fundo = fundo.into(); c.cor_botao_hover = hover.into(); c.cor_botao_ativo = ativo.into();
+            c.mostrar_rotulos = false; c.posicao = "baixo".into(); c.flutuante = false; c.indicador = "linha".into();
+            c.dock_sem_topo = false; c.dock_lado = "baixo".into(); c.opacidade = 255;
+        };
         match nome {
             "win11" => {
-                c.estilo = "win11".into(); c.alinhamento = "centro".into(); c.altura = 48; c.mostrar_rotulos = false;
-                c.cantos = 4; c.tamanho_icone = 24; c.cor_fundo = "#1c1c1c".into(); c.cor_botao_hover = "#2d2d2d".into();
-                c.cor_botao_ativo = "#2d2d2d".into(); c.menu_posicao = "centro".into(); c.menu_formato = "win11".into(); c.posicao = "baixo".into(); c.flutuante = false;
-            }
-            "dock" | "mac" => {
-                c.estilo = "dock".into(); c.altura = 58; c.tamanho_icone = 40; c.cantos = 8; c.cantos_barra = 18;
-                c.margem = 6; c.cor_fundo = "#1e1f26".into(); c.cor_botao_hover = "#2e2f38".into();
-                c.cor_botao_ativo = "#2e2f38".into(); c.opacidade = 210; c.indicador = "ponto".into(); c.linha_topo = true;
-                c.mac_ampliar = true; c.menu_formato = "pesquisa".into();
-            }
-            "gnome" => {
-                // GNOME: barra fininha em cima, menu de apps em tela cheia
-                c.estilo = "win11".into(); c.posicao = "cima".into(); c.alinhamento = "centro".into(); c.altura = 32;
-                c.mostrar_rotulos = false; c.cantos = 6; c.tamanho_icone = 20; c.flutuante = false; c.cor_fundo = "#000000".into();
-                c.cor_botao_hover = "#2a2a2a".into(); c.cor_botao_ativo = "#333333".into(); c.indicador = "ponto".into();
-                c.menu_formato = "gnome".into(); c.menu_posicao = "centro".into(); c.menu_cantos = 12;
-            }
-            "kde" => {
-                // KDE Plasma: painel flutuante embaixo, menu com categorias
-                c.estilo = "win10".into(); c.posicao = "baixo".into(); c.alinhamento = "esquerda".into(); c.altura = 44;
-                c.mostrar_rotulos = false; c.cantos = 6; c.tamanho_icone = 24; c.flutuante = true; c.margem = 6; c.cantos_barra = 10;
-                c.cor_fundo = "#1b1e24".into(); c.cor_botao_hover = "#2c313a".into(); c.cor_botao_ativo = "#323844".into();
-                c.indicador = "linha".into(); c.menu_formato = "kde".into(); c.menu_posicao = "barra".into(); c.menu_cantos = 8;
-                c.menu_largura = 640; c.menu_altura = 560;
-            }
-            "minimal" => {
-                // Minimal: barra centralizada e o Iniciar é só a pesquisa
-                c.estilo = "win11".into(); c.posicao = "baixo".into(); c.alinhamento = "centro".into(); c.altura = 44;
-                c.mostrar_rotulos = false; c.cantos = 8; c.tamanho_icone = 22; c.flutuante = true; c.margem = 8; c.cantos_barra = 14;
-                c.cor_fundo = "#141414".into(); c.cor_botao_hover = "#262626".into(); c.cor_botao_ativo = "#2e2e2e".into();
-                c.indicador = "ponto".into(); c.menu_formato = "pesquisa".into(); c.menu_posicao = "centro".into(); c.menu_cantos = 14;
+                base(c, "win11", "centro", 48, 24, 4, "#1c1c1c", "#2d2d2d", "#2d2d2d");
+                c.linha_topo = true;
             }
             "classico" => {
-                c.estilo = "win10".into(); c.alinhamento = "esquerda".into(); c.altura = 40; c.mostrar_rotulos = true;
-                c.cantos = 0; c.tamanho_icone = 20; c.cor_fundo = "#101010".into(); c.cor_botao_hover = "#2b2b2b".into();
-                c.cor_botao_ativo = "#383838".into(); c.menu_posicao = "barra".into(); c.menu_formato = "win10".into(); c.menu_cantos = 0; c.posicao = "baixo".into(); c.flutuante = false;
+                base(c, "win10", "esquerda", 40, 20, 0, "#101010", "#2b2b2b", "#383838");
+                c.mostrar_rotulos = true; c.linha_topo = false;
+            }
+            "dock" | "mac" => {
+                base(c, "dock", "centro", 58, 40, 8, "#1e1f26", "#2e2f38", "#2e2f38");
+                c.cantos_barra = 18; c.margem = 6; c.opacidade = 210; c.indicador = "ponto".into(); c.linha_topo = true;
+                c.mac_ampliar = true;
+            }
+            "gnome" => {
+                // GNOME: barra preta em cima (Atividades, relógio no meio, bandeja) + dock embaixo, sem ampliar
+                base(c, "gnome", "centro", 56, 36, 10, "#141414", "#3a3a3a", "#3a3a3a");
+                c.cantos_barra = 16; c.margem = 6; c.opacidade = 235; c.indicador = "ponto".into(); c.linha_topo = false;
+                c.mac_ampliar = false; c.topo_altura = 28;
+            }
+            "kde" => {
+                // KDE Plasma: painel flutuante embaixo
+                base(c, "win10", "esquerda", 44, 24, 6, "#1b1e24", "#2c313a", "#323844");
+                c.flutuante = true; c.margem = 6; c.cantos_barra = 10; c.linha_topo = true;
+            }
+            "minimal" => {
+                // Minimal: só uma pílula pequena no meio, do tamanho dos ícones
+                base(c, "minimal", "centro", 48, 26, 8, "#161616", "#262626", "#2e2e2e");
+                c.cantos_barra = 14; c.margem = 10; c.opacidade = 235; c.indicador = "ponto".into(); c.linha_topo = true;
+                c.mac_ampliar = false;
             }
             _ => {
-                c.estilo = "win10".into(); c.alinhamento = "esquerda".into(); c.altura = 40; c.mostrar_rotulos = false;
-                c.cantos = 0; c.tamanho_icone = 24; c.cor_fundo = "#101010".into(); c.cor_botao_hover = "#2b2b2b".into();
-                c.cor_botao_ativo = "#333333".into(); c.menu_posicao = "barra".into();
+                // Windows 10: barra reta, colada na borda, com a linha embaixo dos apps abertos
+                base(c, "win10", "esquerda", 40, 24, 0, "#101010", "#2b2b2b", "#333333");
+                c.linha_topo = false;
             }
         }
     }
@@ -303,7 +303,7 @@ impl App {
             c.botao_iniciar = r.botao_iniciar; c.alinhamento = r.alinhamento.clone(); c.mostrar_rotulos = r.mostrar_rotulos;
             c.substituir_barra_windows = r.substituir_barra_windows; c.mostrar_area_de_trabalho = r.mostrar_area_de_trabalho;
             c.menu_posicao = r.menu_posicao.clone(); c.menu_formato = r.menu_formato.clone(); c.menu_tecla_windows = r.menu_tecla_windows;
-        } else if c.estilo == "dock" && r.estilo == "dock" {
+        } else if dock::estilo_e_dock(&c.estilo) && dock::estilo_e_dock(&r.estilo) {
             c.posicao = r.posicao.clone(); c.flutuante = r.flutuante; c.alinhamento = r.alinhamento.clone();
             c.mostrar_rotulos = r.mostrar_rotulos; c.mostrar_relogio = r.mostrar_relogio; c.mostrar_bandeja = r.mostrar_bandeja;
             c.mostrar_setinha = r.mostrar_setinha; c.mostrar_area_de_trabalho = r.mostrar_area_de_trabalho;

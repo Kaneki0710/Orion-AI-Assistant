@@ -83,14 +83,14 @@ class PaginasConfig:
         "E-mail": ("email", "Leitura de e-mails (somente leitura)."),
         "OBS Studio": ("camera", "Gravar, salvar replay e trocar de cena por voz."),
         "WhatsApp": ("zap", "Contatos para mandar mensagens por voz."),
-        "Geral": ("barra", "Ligar a barra e escolher um estilo pronto."),
+        "Geral": ("barra", "Ligar a barra e escolher o estilo dela."),
         "Estilo Dock": ("aparencia", "Opções do dock e da barra de cima."),
         "Layout": ("tamanho", "Posição, tamanho e formato da barra."),
         "Cores": ("aparencia", "Destaque, fundo, opacidade e fonte."),
         "Monitores": ("monitor", "Em quais telas a barra aparece."),
         "Animações e orb": ("velocidade", "Movimento e o orb na barra."),
         "Itens exibidos": ("olho", "O que aparece na barra."),
-        "Menu Iniciar": ("windows", "O Iniciar do assistente."),
+        "Menu Iniciar": ("windows", "Estilo do Iniciar, pesquisa, buscador, recentes e tamanho."),
         "Relógio": ("relogio", "Formato da hora e da data."),
         "Comportamento": ("mao", "Tela cheia, cliques e roda do mouse."),
         "Provedores de IA": ("chaves", "Chaves grátis dos serviços que entendem e respondem."),
@@ -117,11 +117,10 @@ class PaginasConfig:
             ("whatsapp", "WhatsApp", "Contatos para mandar mensagens por voz.", "zap", ["WhatsApp"]),
         ],
         "barra": [
-            ("estilo", "Estilo", "Ligar a barra, estilos prontos e opções do Dock.", "barra", ["Geral", "Estilo Dock"]),
+            ("estilo", "Estilo", "Estilo da barra, estilo do menu Iniciar e opções do Dock.", "barra",
+             ["Geral", "Estilo Dock", "Menu Iniciar"]),
             ("layout", "Layout e tamanho", "Posição, alinhamento, altura, ícones e cantos.", "tamanho", ["Layout"]),
             ("cores", "Cores e transparência", "Destaque, fundo, opacidade, fonte e efeito vidro.", "aparencia", ["Cores"]),
-            ("menu", "Menu Iniciar", "Formato do menu, pesquisa, buscador, recentes e tamanho.", "windows",
-             ["Menu Iniciar"]),
             ("itens", "Itens da barra e relógio", "O que aparece na barra e o formato da hora.", "olho",
              ["Itens exibidos", "Relógio"]),
             ("monitores", "Vários monitores", "Em quais telas a barra e o dock aparecem.", "monitor", ["Monitores"]),
@@ -494,6 +493,53 @@ class PaginasConfig:
                    lambda p: Alternador(p, b["topo_mostrar_app"], lambda v: self._barra(topo_mostrar_app=v),
                                         self.acento).pack())
 
+    def _secao_menu(self, b):
+        """Menu Iniciar (fica na subpágina Estilo, logo abaixo do estilo da barra)."""
+        self.secao("Menu Iniciar")
+        self.linha("windows", "Usar o menu Iniciar do Orion", "Pesquisa, apps fixados e lista completa. Desativado, abre o Iniciar do Windows.",
+                   lambda p: Alternador(p, b["menu_ativo"], lambda v: self._barra(menu_ativo=v), self.acento).pack())
+        self.linha("teclado", "Abrir com a tecla Windows", "Atalhos como Win+E e Win+D continuam funcionando.",
+                   lambda p: Alternador(p, b["menu_tecla_windows"], lambda v: self._barra(menu_tecla_windows=v),
+                                        self.acento).pack())
+        self.linha("windows", "Estilo do menu Iniciar", "Windows 11: fixados e lista. Windows 10: lista de apps e blocos. "
+                   "Só pesquisa: uma barra no meio da tela, estilo Spotlight. GNOME: grade de apps em tela cheia. "
+                   "KDE: categorias à esquerda.",
+                   lambda p: self._galeria(p, "menu", b.get("menu_formato", "win11"),
+                                           lambda v: self._barra(menu_formato=v)), cheio=True)
+        self.linha("tamanho", "Posição", None, lambda p: Lista(p, [("barra", "Acima do botão"), ("centro", "Centralizado")],
+                                                                b["menu_posicao"], lambda v: self._barra(menu_posicao=v)).pack())
+        self.linha("tamanho", "Tamanho do menu", None, self._tamanho_menu)
+        self.linha("tamanho", "Apps fixados por linha", None,
+                   lambda p: Seletor(p, [(str(n), n) for n in range(4, 9)], b["menu_colunas"],
+                                     lambda v: self._barra(menu_colunas=int(v)), self.acento).pack())
+        self.linha("pasta", "Mostrar \"Todos os apps\"", None,
+                   lambda p: Alternador(p, b["menu_mostrar_todos"], lambda v: self._barra(menu_mostrar_todos=v),
+                                        self.acento).pack())
+        self.linha("conversa", "Sugerir pesquisa na web", "Exibe a opção ao final dos resultados da pesquisa.",
+                   lambda p: Alternador(p, b["menu_pesquisa_web"], lambda v: self._barra(menu_pesquisa_web=v),
+                                        self.acento).pack())
+        self.linha("conversa", "Buscador da pesquisa na web", "Onde a pesquisa abre quando você escolhe \"Pesquisar no...\".",
+                   lambda p: Lista(p, [("google", "Google"), ("bing", "Bing"), ("duckduckgo", "DuckDuckGo"),
+                                       ("brave", "Brave"), ("ecosia", "Ecosia"), ("youtube", "YouTube")],
+                                   b.get("menu_buscador", "google"), lambda v: self._barra(menu_buscador=v)).pack())
+        self.linha("windows", "Achar configurações na pesquisa", "Mostra configurações do Windows (Wi-Fi, som, tela...) "
+                   "e do Orion nos resultados.",
+                   lambda p: Alternador(p, b.get("menu_pesquisa_config", True),
+                                        lambda v: self._barra(menu_pesquisa_config=v), self.acento).pack())
+        self.linha("pasta", "Mostrar apps recentes", "Os últimos apps abertos pelo menu Iniciar. Desligado, nada é guardado.",
+                   lambda p: Alternador(p, b.get("menu_mostrar_recentes", False),
+                                        lambda v: self._barra(menu_mostrar_recentes=v, **({} if v else {"menu_recentes": []})),
+                                        self.acento).pack())
+        self.linha("tamanho", "Cantos do menu", "Os estilos Windows 10 e GNOME são sempre retos.",
+                   lambda p: self.escala(p, [("Retos", 0), ("Suaves", 10), ("Redondos", 20)], b["menu_cantos"],
+                                         lambda v: self._barra(menu_cantos=int(v)), 0, 24, 1,
+                                         lambda v: f"{int(v)}").pack())
+        self.linha("olho", "Opacidade do menu", None,
+                   lambda p: self.escala(p, [("Sólida", 100), ("Translúcida", 90), ("Transparente", 75)],
+                                         round(b["menu_opacidade"] / 2.55),
+                                         lambda v: self._barra(menu_opacidade=round(v * 2.55)),
+                                         60, 100, 5, lambda v: f"{int(v)}%").pack())
+
     def pagina_barra(self):
         import orion_barra as BARRA
         b = BARRA.ler()
@@ -507,29 +553,21 @@ class PaginasConfig:
                    "Ao desativar, a barra do Windows é restaurada imediatamente.",
                    lambda p: Alternador(p, getattr(config, "BARRA_ATIVA", False), ligar, self.acento).pack())
 
-        def preset(nome):
-            BARRA.aplicar_preset(nome)
-            self.salvo("Estilo aplicado")
-            self.mostrar(self.atual)
         estilo_barra = BARRA.estilo_barra_atual(b)
-
-        def ativo(n):        # a barra é a deste estilo e o Iniciar é o que combina com ele
-            return estilo_barra == n and b.get("menu_formato", "win11") == BARRA.PRESETS[n].get("menu_formato", "win11")
 
         def so_barra(nome):
             BARRA.aplicar_estilo_barra(nome)
             self.salvo("Barra trocada (o menu Iniciar continua o mesmo)")
+            # tamanhos e cores das outras subpáginas mudaram junto: elas são remontadas quando abrir
+            for k in [k for k in self._cache if (k == "barra" or k.startswith("barra/")) and k != self.atual]:
+                self._cache.pop(k)[0].destroy()
             self.mostrar(self.atual)
-        self.linha("aparencia", "Estilo pronto", "Troca a barra e o menu Iniciar juntos, cada estilo com o Iniciar dele "
-                   "(Win 11 com o Iniciar do Win 11, GNOME com a grade em tela cheia...).",
-                   lambda p: [Botao(p, rot, lambda n=n: preset(n), acento=self.acento if ativo(n) else None).pack(side="left", padx=3)
-                              for n, rot in (("win10", "Win 10"), ("win11", "Win 11"), ("classico", "Clássico"),
-                                             ("dock", "Dock"), ("gnome", "GNOME"), ("kde", "KDE"), ("minimal", "Minimal"))])
-        self.linha("barra", "Estilo da barra", "Só a barra de tarefas. Combine com qualquer menu Iniciar "
-                   "(em Menu Iniciar > Formato do menu).",
+        self.linha("barra", "Estilo da barra", "Só a barra de tarefas. O menu Iniciar você escolhe logo abaixo e "
+                   "combina com qualquer estilo.",
                    lambda p: self._galeria(p, "barra", estilo_barra, so_barra), cheio=True)
-        if b.get("estilo") == "dock" or getattr(self, "_coleta", None) is not None:
+        if b.get("estilo") in BARRA.ESTILOS_DOCK or getattr(self, "_coleta", None) is not None:
             self._secao_mac(b)
+        self._secao_menu(b)
         self.secao("Layout")
         self.linha("tamanho", "Posição", None, lambda p: Lista(p, [("baixo", "Embaixo"), ("cima", "Em cima")],
                                                                 b["posicao"], lambda v: self._barra(posicao=v)).pack())
@@ -632,50 +670,6 @@ class PaginasConfig:
                    "O painel mostra gráficos e, com o MSI Afterburner aberto, as temperaturas.",
                    lambda p: Seletor(p, [("Painel com gráficos", True), ("Menu simples", False)], b["monitor_painel"],
                                      lambda v: self._barra(monitor_painel=bool(v)), self.acento).pack())
-        self.secao("Menu Iniciar")
-        self.linha("windows", "Usar o menu Iniciar do Orion", "Pesquisa, apps fixados e lista completa. Desativado, abre o Iniciar do Windows.",
-                   lambda p: Alternador(p, b["menu_ativo"], lambda v: self._barra(menu_ativo=v), self.acento).pack())
-        self.linha("teclado", "Abrir com a tecla Windows", "Atalhos como Win+E e Win+D continuam funcionando.",
-                   lambda p: Alternador(p, b["menu_tecla_windows"], lambda v: self._barra(menu_tecla_windows=v),
-                                        self.acento).pack())
-        self.linha("windows", "Formato do menu", "Windows 11: fixados e lista. Windows 10: lista de apps e blocos. "
-                   "Só pesquisa: uma barra no meio da tela, estilo Spotlight. GNOME: grade de apps em tela cheia. "
-                   "KDE: categorias à esquerda.",
-                   lambda p: self._galeria(p, "menu", b.get("menu_formato", "win11"),
-                                           lambda v: self._barra(menu_formato=v)), cheio=True)
-        self.linha("tamanho", "Posição", None, lambda p: Lista(p, [("barra", "Acima do botão"), ("centro", "Centralizado")],
-                                                                b["menu_posicao"], lambda v: self._barra(menu_posicao=v)).pack())
-        self.linha("tamanho", "Tamanho do menu", None, self._tamanho_menu)
-        self.linha("tamanho", "Apps fixados por linha", None,
-                   lambda p: Seletor(p, [(str(n), n) for n in range(4, 9)], b["menu_colunas"],
-                                     lambda v: self._barra(menu_colunas=int(v)), self.acento).pack())
-        self.linha("pasta", "Mostrar \"Todos os apps\"", None,
-                   lambda p: Alternador(p, b["menu_mostrar_todos"], lambda v: self._barra(menu_mostrar_todos=v),
-                                        self.acento).pack())
-        self.linha("conversa", "Sugerir pesquisa na web", "Exibe a opção ao final dos resultados da pesquisa.",
-                   lambda p: Alternador(p, b["menu_pesquisa_web"], lambda v: self._barra(menu_pesquisa_web=v),
-                                        self.acento).pack())
-        self.linha("conversa", "Buscador da pesquisa na web", "Onde a pesquisa abre quando você escolhe \"Pesquisar no...\".",
-                   lambda p: Lista(p, [("google", "Google"), ("bing", "Bing"), ("duckduckgo", "DuckDuckGo"),
-                                       ("brave", "Brave"), ("ecosia", "Ecosia"), ("youtube", "YouTube")],
-                                   b.get("menu_buscador", "google"), lambda v: self._barra(menu_buscador=v)).pack())
-        self.linha("windows", "Achar configurações na pesquisa", "Mostra configurações do Windows (Wi-Fi, som, tela...) "
-                   "e do Orion nos resultados.",
-                   lambda p: Alternador(p, b.get("menu_pesquisa_config", True),
-                                        lambda v: self._barra(menu_pesquisa_config=v), self.acento).pack())
-        self.linha("pasta", "Mostrar apps recentes", "Os últimos apps abertos pelo menu Iniciar. Desligado, nada é guardado.",
-                   lambda p: Alternador(p, b.get("menu_mostrar_recentes", False),
-                                        lambda v: self._barra(menu_mostrar_recentes=v, **({} if v else {"menu_recentes": []})),
-                                        self.acento).pack())
-        self.linha("tamanho", "Cantos do menu", None,
-                   lambda p: self.escala(p, [("Retos", 0), ("Suaves", 10), ("Redondos", 20)], b["menu_cantos"],
-                                         lambda v: self._barra(menu_cantos=int(v)), 0, 24, 1,
-                                         lambda v: f"{int(v)}").pack())
-        self.linha("olho", "Opacidade do menu", None,
-                   lambda p: self.escala(p, [("Sólida", 100), ("Translúcida", 90), ("Transparente", 75)],
-                                         round(b["menu_opacidade"] / 2.55),
-                                         lambda v: self._barra(menu_opacidade=round(v * 2.55)),
-                                         60, 100, 5, lambda v: f"{int(v)}%").pack())
         self.secao("Relógio")
         self.linha("conversa", "Formato de 12 horas", "Exibe 3:45 PM em vez de 15:45.",
                    lambda p: Alternador(p, b["relogio_12h"], lambda v: self._barra(relogio_12h=v), self.acento).pack())
@@ -875,7 +869,7 @@ class PaginasConfig:
         if p.get("precisa_estilo") and b.get("estilo") != p["precisa_estilo"]:
             self.linha("aparencia", "Estas opções valem no estilo Dock",
                        "A barra não está no estilo Dock agora. Ligue para ver as mudanças.",
-                       lambda par: Botao(par, "Usar estilo Dock", lambda: (BARRA.aplicar_preset(p["precisa_estilo"]),
+                       lambda par: Botao(par, "Usar estilo Dock", lambda: (BARRA.aplicar_estilo_barra(p["precisa_estilo"]),
                                                                           self.salvo("Estilo Dock aplicado"),
                                                                           self._refazer_plugins()),
                                          acento=self.acento).pack())
