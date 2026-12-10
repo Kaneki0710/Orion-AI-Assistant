@@ -98,6 +98,10 @@ def trazer_para_frente(top):
 #  JANELA
 # ============================================================
 class Configuracoes(PaginasConfig):
+    CAB_ALT = 84            # altura do topo da área (título e subtítulo)
+    LADO = 250              # largura da coluna da direita
+    PRINCIPAL = 820         # largura máxima dos cartões (controle perto do texto)
+
     def __init__(self, app, E, pagina="geral", top=None):
         """`top`: remonta dentro de uma janela que já existe (troca de tema), sem piscar nem mudar de lugar."""
         self.app, self.E = app, E
@@ -105,7 +109,7 @@ class Configuracoes(PaginasConfig):
             top = tk.Toplevel(app.root)
             UI.preparar(top)
             top.title("Orion — Configurações")
-            top.geometry("1200x800")
+            top.geometry("1280x820")
             top.minsize(900, 600)
         else:
             for w in top.winfo_children():
@@ -120,7 +124,10 @@ class Configuracoes(PaginasConfig):
         except Exception:
             pass
         if getattr(top, "_barra_titulo", None) is None:
-            top._barra_titulo = BarraTitulo(top, bg=LATERAL, titulo="Orion — Configurações")
+            top._barra_titulo = BarraTitulo(top, bg=LATERAL, titulo="Orion — Configurações", altura=44)
+            # a busca fica fixa no meio da barra de título; ao recriar, a janela nova assume (um bind só)
+            top._barra_titulo.bind("<Configure>", lambda e: getattr(top, "_posicionar_busca", lambda: None)(),
+                                   add="+")
         else:
             top._barra_titulo.cor(LATERAL)
         self.barra_titulo = top._barra_titulo
@@ -138,27 +145,9 @@ class Configuracoes(PaginasConfig):
         grupos = [("Assistente", [("geral", "Geral"), ("voz", "Voz e áudio"), ("escuta", "Escuta e ativação"),
                                   ("aparencia", "Aparência")]),
                   ("Recursos", [("integracoes", "Integrações"), ("pastas", "Acesso a pastas"),
-                                ("barra", "Barra de tarefas"), ("plugins", "Plugins")]),
+                                ("barra", "Barra de tarefas"), ("temas", "Temas da barra"), ("plugins", "Plugins")]),
                   ("Sistema", [("chaves", "Chaves de API"), ("sobre", "Sobre")])]
         self.paginas = [p for _, itens in grupos for p in itens]
-        caixa = tk.Frame(lateral, bg=CONTROLE_BORDA, padx=1, pady=1)
-        caixa.pack(fill="x", padx=16, pady=(0, 4))
-        miolo = tk.Frame(caixa, bg=CAMPO)
-        miolo.pack(fill="x")
-        tk.Label(miolo, text="", bg=CAMPO, fg=TEXTO3, font=UI.icone(10)).pack(side="left", padx=(10, 6))
-        self.var_busca = tk.StringVar()
-        self.campo_busca = tk.Entry(miolo, textvariable=self.var_busca, bg=CAMPO, fg=TEXTO, insertbackground=TEXTO,
-                                    relief="flat", bd=0, highlightthickness=0, font=UI.fonte(10))
-        self.campo_busca.pack(side="left", fill="x", expand=True, pady=7, padx=(0, 8))
-        self.dica_busca = tk.Label(miolo, text="Buscar configuração", bg=CAMPO, fg=TEXTO3, font=UI.fonte(10))
-        self.dica_busca.place(x=30, rely=0.5, anchor="w")
-        self.dica_busca.bind("<Button-1>", lambda e: self.campo_busca.focus_set())
-        self.var_busca.trace_add("write", lambda *_: self._ao_digitar())
-        self.campo_busca.bind("<Escape>", lambda e: self.var_busca.set(""))
-        self.campo_busca.bind("<Return>", lambda e: self._abrir_primeiro())
-        # monta o índice ao clicar no campo (antes de digitar): a primeira busca já sai na hora
-        self.campo_busca.bind("<FocusIn>", lambda e: self._indice is None and self.top.after(
-            30, lambda: self._indice is None and setattr(self, "_indice", self._montar_indice())))
         self._indice = None              # montado só na primeira busca
         self._t_busca = None
         self._resultados = []
@@ -171,7 +160,8 @@ class Configuracoes(PaginasConfig):
             "chaves": "Chaves dos serviços de IA usados para entender e responder.",
             "integracoes": "Alertas, reconhecimento do locutor, e-mail, OBS e WhatsApp.",
             "barra": "Barra de tarefas e menu Iniciar próprios, integrados ao assistente.",
-            "plugins": "Temas e recursos extras instalados na pasta de plugins.",
+            "temas": "Cores e fonte da barra. Clique num tema para aplicar.",
+            "plugins": "Recursos extras e a loja de plugins.",
             "sobre": "Versão, registro de atividade e comandos de voz.",
         }
         # cartão "Orion online" com a onda de áudio, no pé do menu
@@ -183,7 +173,7 @@ class Configuracoes(PaginasConfig):
         self.nav.pack(fill="x", pady=(2, 0))
 
         def caber(e):        # janela baixa: o menu vale mais que o cartão de status
-            cabe = e.height >= 160 + int(self.nav["height"]) + 66
+            cabe = e.height >= 120 + int(self.nav["height"]) + 66
             if cabe != bool(self.cartao_status.winfo_ismapped()):
                 if cabe:
                     self.cartao_status.pack(side="bottom", fill="x", padx=14, pady=(6, 14), before=self.nav)
@@ -195,20 +185,27 @@ class Configuracoes(PaginasConfig):
         direita = tk.Frame(top, bg=FUNDO)
         direita.pack(side="left", fill="both", expand=True)
         self._rodape(direita)
-        self.cabecalho = tk.Canvas(direita, height=78, bg=FUNDO, highlightthickness=0)
+        # topo da área: título e subtítulo da página (a busca fica na barra de título, fixa)
+        self.cabecalho = tk.Canvas(direita, height=self.CAB_ALT, bg=FUNDO, highlightthickness=0)
         self.cabecalho.pack(fill="x")
-        self.titulo = self.cabecalho.create_text(30, 34, text="", anchor="w", fill=TEXTO, font=UI.titulo(20))
-        self.subtitulo = self.cabecalho.create_text(31, 62, text="", anchor="w", fill=TEXTO3, font=UI.fonte(10))
+        self.titulo = self.cabecalho.create_text(30, 36, text="", anchor="w", fill=TEXTO, font=UI.titulo(20))
+        self.subtitulo = self.cabecalho.create_text(31, 66, text="", anchor="w", fill=TEXTO3, font=UI.fonte(10))
+        self._criar_busca(self.barra_titulo)
+        top._posicionar_busca = self._posicionar_busca
         area = tk.Frame(direita, bg=FUNDO)
-        area.pack(fill="both", expand=True, padx=(22, 0))
+        area.pack(fill="both", expand=True, padx=(22, 0), pady=(8, 0))
         self.rolagem = tk.Canvas(area, bg=FUNDO, highlightthickness=0)
         self.rolagem.pack(side="left", fill="both", expand=True)
         # cada página é um Frame dentro de `area`; depois de montada ela fica guardada (trocar é só mostrar/esconder)
         self.area = tk.Frame(self.rolagem, bg=FUNDO)
         self.conteudo = self.area
         self.janela_conteudo = self.rolagem.create_window(0, 0, anchor="nw", window=self.area)
-        self.area.bind("<Configure>", lambda e: self.rolagem.configure(scrollregion=self.rolagem.bbox("all")))
-        self.rolagem.bind("<Configure>", lambda e: self.rolagem.itemconfigure(self.janela_conteudo, width=e.width - 22))
+        # coluna da direita (relacionadas e ajuda), um Canvas só; janela estreita: desce para baixo do conteúdo
+        self.lado = tk.Canvas(self.rolagem, bg=FUNDO, highlightthickness=0, width=self.LADO, height=10)
+        self.janela_lado = self.rolagem.create_window(0, 0, anchor="nw", window=self.lado)
+        self._lado_itens, self._lado_larg, self._t_colunas = [], None, None
+        self.area.bind("<Configure>", lambda e: self._agendar_colunas())
+        self.rolagem.bind("<Configure>", lambda e: self._agendar_colunas())
         top.bind_all("<MouseWheel>", self._rolar)
 
         # --- aviso "Salvo" ---
@@ -222,7 +219,7 @@ class Configuracoes(PaginasConfig):
 
     # ---------- janela ----------
     def _rodape(self, pai):
-        """Pé da janela: versão à esquerda; "Restaurar padrões" e "Salvar" à direita (num Canvas só)."""
+        """Pé da janela: "Restaurar padrões" e "Salvar" à direita (num Canvas só)."""
         c = tk.Canvas(pai, height=46, bg=FUNDO, highlightthickness=0)
         c.pack(side="bottom", fill="x")
         acoes = {}
@@ -231,12 +228,6 @@ class Configuracoes(PaginasConfig):
             c.delete("all")
             W = c.winfo_width()
             c.create_line(22, 0, W - 22, 0, fill=BORDA)
-            nome = config.NOME_ASSISTENTE.upper()
-            x = 30
-            for texto, cor, fonte in ((f"{nome} v{J.CAMINHOS.VERSAO}", self.acento, UI.fonte(9, "bold")),
-                                      ("•  Feito com", TEXTO3, UI.fonte(9)), ("♥", "#ff5f7e", UI.fonte(9)),
-                                      ("para você", TEXTO3, UI.fonte(9))):
-                x = c.bbox(c.create_text(x, 24, text=texto, anchor="w", fill=cor, font=fonte))[2] + 6
             xr = W - 30
             for chave, ic, texto in (("salvar", "", "Salvar configurações"),
                                      ("restaurar", "", "Restaurar padrões")):
@@ -255,6 +246,143 @@ class Configuracoes(PaginasConfig):
                                                              c.itemconfigure(acoes[k], fill=TEXTO)))
             c.tag_bind(chave, "<Leave>", lambda e, k=chave: (c.configure(cursor=""),
                                                              c.itemconfigure(acoes[k], fill=TEXTO2)))
+
+    # ---------- busca (no topo) ----------
+    def _criar_busca(self, c):
+        """Caixa "Buscar configuração". A dica some ao focar (nunca fica por cima do campo) e clicar em qualquer
+        ponto da caixa (borda, lupa, dica) foca o campo com focus_force, que vale mesmo vindo de outra janela."""
+        c.delete("busca")                  # recriada (troca de tema): a caixa antiga já foi destruída com a janela
+        # filha da janela (não da barra): ao recriar, some junto com o resto; a barra continua
+        self.caixa_busca = caixa = tk.Frame(self.top, bg=CONTROLE_BORDA, padx=1, pady=1, cursor="xterm")
+        miolo = tk.Frame(caixa, bg=CAMPO, cursor="xterm")
+        miolo.pack(fill="both", expand=True)
+        lupa = tk.Label(miolo, text="", bg=CAMPO, fg=TEXTO3, font=UI.icone(10), cursor="xterm")
+        lupa.pack(side="left", padx=(12, 8))
+        self.var_busca = tk.StringVar()
+        self.campo_busca = tk.Entry(miolo, textvariable=self.var_busca, bg=CAMPO, fg=TEXTO, insertbackground=TEXTO,
+                                    relief="flat", bd=0, highlightthickness=0, font=UI.fonte(10))
+        self.campo_busca.pack(side="left", fill="both", expand=True, padx=(0, 10))
+        self.dica_busca = tk.Label(miolo, text="Buscar configuração", bg=CAMPO, fg=TEXTO3, font=UI.fonte(10),
+                                   cursor="xterm")
+        self._mostrar_dica()
+        for w in (caixa, miolo, lupa, self.dica_busca):
+            w.bind("<Button-1>", self._focar_busca)
+        self.var_busca.trace_add("write", lambda *_: self._ao_digitar())
+        e = self.campo_busca
+        e.bind("<Escape>", lambda ev: self.var_busca.set(""))
+        e.bind("<Return>", lambda ev: self._abrir_primeiro())
+        e.bind("<FocusIn>", self._busca_focada)
+        e.bind("<FocusOut>", lambda ev: (caixa.configure(bg=CONTROLE_BORDA), self._mostrar_dica()))
+        self._janela_busca = c.create_window(0, 0, anchor="center", window=caixa, width=420, height=32, tags="busca")
+        caixa.lift(c)
+        self.top.after_idle(self._posicionar_busca)
+
+    def _focar_busca(self, _e=None):
+        self.campo_busca.focus_force()
+        self.campo_busca.icursor("end")
+        return "break"
+
+    def _busca_focada(self, _e=None):
+        self.caixa_busca.configure(bg=self.acento)
+        self.dica_busca.place_forget()
+        # monta o índice ao focar (antes de digitar): a primeira busca já sai na hora
+        if self._indice is None:
+            self.top.after(30, lambda: self._indice is None and setattr(self, "_indice", self._montar_indice()))
+
+    def _mostrar_dica(self):
+        if self.var_busca.get() or self.top.focus_get() is self.campo_busca:
+            self.dica_busca.place_forget()
+        else:
+            self.dica_busca.place(x=36, rely=0.5, anchor="w")
+
+    def _posicionar_busca(self):
+        """Busca fixa no meio da barra de título (entre o nome da janela e os botões do Windows)."""
+        c = self.barra_titulo
+        W = c.winfo_width()
+        if W < 50 or not self.caixa_busca.winfo_exists():
+            return
+        larg = max(160, min(440, W - 2 * 190))
+        c.coords(self._janela_busca, W / 2, c.ALT / 2)
+        c.itemconfigure(self._janela_busca, width=larg)
+
+    # ---------- coluna da direita ----------
+    def _agendar_colunas(self):
+        if self._t_colunas is None:
+            self._t_colunas = self.top.after_idle(self._colunas)
+
+    def _colunas(self):
+        """Janela larga: cartões até PRINCIPAL px e a coluna ao lado. Estreita: a coluna desce para baixo."""
+        self._t_colunas = None
+        R = self.rolagem
+        W = R.winfo_width() - 22
+        if W < 50:
+            return
+        tem_lado = bool(self._lado_itens)
+        if not tem_lado:
+            principal, xl, yl, larg = W, 0, 0, self.LADO
+        elif W >= 600 + self.LADO + 40:
+            principal = min(self.PRINCIPAL, W - self.LADO - 40)
+            xl, yl, larg = principal + 40, 0, self.LADO
+        else:
+            principal, larg = W, min(W, 560)
+            xl, yl = 0, self.area.winfo_height() + 24
+        if int(float(R.itemcget(self.janela_conteudo, "width"))) != principal:
+            R.itemconfigure(self.janela_conteudo, width=principal)
+        R.coords(self.janela_lado, xl, yl)
+        R.itemconfigure(self.janela_lado, state="normal" if tem_lado else "hidden")
+        if larg != self._lado_larg:
+            self._lado_larg = larg
+            R.itemconfigure(self.janela_lado, width=larg)
+            self._desenhar_lado()
+        alt = max(self.area.winfo_height(), yl + int(self.lado["height"]) + 16 if tem_lado else 0)
+        R.configure(scrollregion=(0, 0, W, alt))
+
+    def _trocar_lado(self, chave):
+        """Links da página: as "Configurações relacionadas" e a "Ajuda" dela (a subpágina herda as do pai)."""
+        pai = chave.partition("/")[0]
+        rel = self.RELACIONADAS.get(chave, self.RELACIONADAS.get(pai, []))
+        ajuda = self.AJUDA.get(chave, self.AJUDA.get(pai, []))
+        self._lado_itens = [(t, i) for t, i in (("Configurações relacionadas", rel), ("Ajuda", ajuda)) if i]
+        self._desenhar_lado()
+        self._agendar_colunas()
+
+    def _desenhar_lado(self):
+        c = self.lado
+        c.delete("all")
+        larg = self._lado_larg or self.LADO
+        y = 2
+        n = 0
+        for titulo, itens in self._lado_itens:
+            y = c.bbox(c.create_text(0, y, text=titulo, anchor="nw", fill=TEXTO, font=UI.fonte(11, "bold"),
+                                     width=larg))[3] + 10
+            for texto, destino in itens:
+                n += 1
+                tag = f"l{n}"
+                y = c.bbox(c.create_text(0, y, text=texto, anchor="nw", fill=self.acento, font=UI.fonte(10),
+                                         width=larg - 4, tags=tag))[3] + 9
+                c.tag_bind(tag, "<Button-1>", lambda e, d=destino: self._abrir_link(d))
+                c.tag_bind(tag, "<Enter>", lambda e, t=tag: (c.configure(cursor="hand2"), c.itemconfigure(
+                    t, fill=orion_tema.mistura(self.acento, "#ffffff", 0.35), font=UI.fonte(10, "underline"))))
+                c.tag_bind(tag, "<Leave>", lambda e, t=tag: (c.configure(cursor=""), c.itemconfigure(
+                    t, fill=self.acento, font=UI.fonte(10))))
+            y += 22
+        if int(c["height"]) != y:
+            c.configure(height=y)
+
+    def _abrir_link(self, destino):
+        """Página do Orion, página das Configurações do Windows (ms-settings:) ou site (GitHub)."""
+        if not destino.startswith(("ms-settings:", "http")):
+            self.mostrar(destino)
+            return
+        import os
+        import threading
+
+        def abrir():
+            try:
+                os.startfile(destino)
+            except OSError:
+                pass
+        threading.Thread(target=abrir, daemon=True).start()       # o Windows pode demorar; a janela não trava
 
     def _salvar_tudo(self):
         """Tudo já salva na hora; isto só tira o foco da caixa de texto em edição (ela salva ao perder o foco)."""
@@ -329,7 +457,7 @@ class Configuracoes(PaginasConfig):
 
     def _rolar(self, e):
         try:
-            if self.area.winfo_height() > self.rolagem.winfo_height():
+            if float(str(self.rolagem.cget("scrollregion") or "0").split()[-1]) > self.rolagem.winfo_height():
                 self.rolagem.yview_scroll(int(-e.delta / 120), "units")
         except Exception:
             pass
@@ -420,6 +548,7 @@ class Configuracoes(PaginasConfig):
             self._trocar_titulo(f"{dict(self.paginas)[pai]}  ›  {subs[sub][1]}", subs[sub][2], voltar=pai)
         else:
             self._trocar_titulo(dict(self.paginas)[pai], self.subtitulos.get(pai, ""))
+        self._trocar_lado(chave)
 
     def _pagina_categoria(self, pai):
         """Página de categoria (como no Windows 11): um cartão por subpágina; a linha inteira é clicável."""
@@ -457,8 +586,8 @@ class Configuracoes(PaginasConfig):
 
         def passo(k):
             d = 14 * (1 - k)
-            c.coords(self.titulo, 30 + d, 34)
-            c.coords(self.subtitulo, 31 + d, 62)
+            c.coords(self.titulo, 30 + d, 36)
+            c.coords(self.subtitulo, 31 + d, 66)
             c.itemconfigure(self.titulo, fill=orion_tema.mistura(FUNDO, TEXTO, k))
             c.itemconfigure(self.subtitulo, fill=orion_tema.mistura(FUNDO, TEXTO3, k))
         animar(c, 0.22, passo)
@@ -595,11 +724,7 @@ class Configuracoes(PaginasConfig):
         return indice
 
     def _ao_digitar(self):
-        texto = self.var_busca.get()
-        if texto:
-            self.dica_busca.place_forget()
-        else:
-            self.dica_busca.place(x=30, rely=0.5, anchor="w")
+        self._mostrar_dica()
         if self._t_busca:
             self.top.after_cancel(self._t_busca)
         self._t_busca = self.top.after(140, self._buscar)          # espera parar de digitar
@@ -631,6 +756,7 @@ class Configuracoes(PaginasConfig):
         self._trocar_titulo("Resultados", (f"{n} resultado{'s' if n != 1 else ''} para "
                                            f"\"{self.var_busca.get().strip()}\"") if n else
                             "Nenhuma configuração encontrada. Tente outra palavra.")
+        self._trocar_lado("_busca")
         pagina_atual = None
         for chave, nome, titulo, desc in achados:
             if chave != pagina_atual:
@@ -655,14 +781,14 @@ class Configuracoes(PaginasConfig):
         if self._t_busca:
             self.top.after_cancel(self._t_busca)
             self._t_busca = None
-        self.dica_busca.place(x=30, rely=0.5, anchor="w")
+        self.top.focus_set()               # sai da busca: a dica volta
         self.mostrar(chave)
         item = self._linhas.get(titulo)
         if item is None:
             return
         painel, r = item
         self.top.update_idletasks()
-        altura = max(1, self.area.winfo_height())
+        altura = max(1.0, float(str(self.rolagem.cget("scrollregion") or "0 0 0 1").split()[-1]))
         y = painel.winfo_rooty() + r["y0"] - self.area.winfo_rooty()
         self.rolagem.yview_moveto(max(0.0, (y - 40) / altura))
         painel.realcar(r)

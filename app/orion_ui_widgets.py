@@ -1131,7 +1131,7 @@ class UI:
         return (cls.icones, tam)
 
 
-ICONES = {"geral": "", "voz": "", "escuta": "", "aparencia": "",
+ICONES = {"temas": "\ue790", "geral": "", "voz": "", "escuta": "", "aparencia": "",
           "pastas": "", "chaves": "", "sobre": "", "pessoa": "",
           "robo": "", "windows": "", "pausa": "", "velocidade": "",
           "conversa": "", "mao": "", "mic": "", "tamanho": "",
@@ -1215,8 +1215,10 @@ class BarraTitulo(tk.Canvas):
     Crie logo depois do Toplevel (antes de empacotar o resto) para ela ficar em cima."""
     ALT, LARG = 32, 46
 
-    def __init__(self, top, bg=None, titulo="", minimizar=True, maximizar=True):
+    def __init__(self, top, bg=None, titulo="", minimizar=True, maximizar=True, altura=None):
         bg = bg or FUNDO
+        if altura:
+            self.ALT = altura
         super().__init__(top, height=self.ALT, bg=bg, highlightthickness=0, bd=0)
         self.top, self.bg = top, bg
         self.pack(side="top", fill="x")

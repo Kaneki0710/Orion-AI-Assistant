@@ -5,7 +5,7 @@
 **Assistente de voz para Windows, em português, no estilo Jarvis.**<br>
 Você diz **"Hey Orion"**, uma galáxia aparece acima da barra de tarefas e ele faz o que você pedir no seu PC.
 
-![Versão](https://img.shields.io/badge/versão-1.0.3-8fd3ff?style=flat-square)
+![Versão](https://img.shields.io/badge/versão-1.0.4-8fd3ff?style=flat-square)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?style=flat-square&logo=windows&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3-3776ab?style=flat-square&logo=python&logoColor=white)
 ![IA grátis](https://img.shields.io/badge/IA-grátis%20(Groq)-f55036?style=flat-square)
@@ -17,7 +17,7 @@ Você diz **"Hey Orion"**, uma galáxia aparece acima da barra de tarefas e ele 
 </div>
 
 > [!NOTE]
-> **Versão 1.0.3:** estilos da barra arrumados e menos travadas. Veja o que mudou no [CHANGELOG](CHANGELOG.md).
+> **Versão 1.0.4:** Configurações com busca na barra de título, ajuda ao lado de cada tela e a página Temas da barra. Veja o que mudou no [CHANGELOG](CHANGELOG.md).
 
 ---
 
@@ -166,6 +166,10 @@ Em **Configurações → Integrações**:
 - **Sua voz:** leia 3 frases e ligue "Só obedecer a minha voz".
 - **WhatsApp:** diga "salva o número do João: 11 91234-5678".
 
+## 📖 Ajuda
+
+Cada tela das Configurações tem, na coluna da direita, links para as configurações relacionadas (do Orion e do Windows) e para a ajuda dela. Toda a ajuda está em [docs/](docs/README.md), incluindo [como fazer um plugin](docs/plugins.md).
+
 ## 🔒 Privacidade e segurança
 
 - Suas chaves, memória e configurações ficam só na pasta `dados/`, no seu PC. As senhas do e-mail e do OBS ficam **criptografadas pelo Windows**.
@@ -185,6 +189,7 @@ ferramentas/    parar o Orion, modo terminal, reinstalar dependências
 barra/          código-fonte da barra de tarefas e do menu Iniciar (Rust)
 launcher/       código-fonte do Orion.exe
 instalador/     código-fonte do instalador
+docs/           ajuda de cada tela e guia de plugins
 ```
 
 ## 🧰 Feito com

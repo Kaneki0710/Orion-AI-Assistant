@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.0.4 (10/12/2026)
+**Novidades**
+- 🔎 **Busca fixa na barra de título** das Configurações: clicar em qualquer ponto da caixa já funciona, e as páginas ficam logo abaixo dela
+- 🔗 **Coluna da direita em todas as telas**, como nas Configurações do Windows: "Configurações relacionadas" (outras telas do Orion e as do Windows, como barra de tarefas, som, microfone e vídeo) e "Ajuda" (páginas no GitHub)
+- 🎨 **Temas da barra** ganhou página própria, separada de Plugins, com prévias
+- 📖 Ajuda nova em [docs/](docs/README.md): uma página para cada tela e um guia de como fazer plugins
+
+**Melhorias**
+- Cartões das Configurações mais estreitos: o botão fica perto do nome da opção
+- Janela estreita: a coluna da direita desce para baixo do conteúdo
+- O rodapé ficou só com "Restaurar padrões" e "Salvar configurações"
+
+**Correções**
+- A barra de cima (estilo Dock) volta mesmo depois de trocar de estilo várias vezes
+
 ## v1.0.3 (09/12/2026)
 **Correções e melhorias**
 - Estilos da barra arrumados (Windows 10, Windows 11, Clássico, KDE, Dock, GNOME e Minimal): cada um limpa o que sobrou do anterior

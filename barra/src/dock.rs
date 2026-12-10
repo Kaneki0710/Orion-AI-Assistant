@@ -59,6 +59,10 @@ impl App {
                 self.filho = None;
             }
         }
+        // o limite é só contra a barra de cima caindo em loop: trocar de estilo (fechar de propósito) zera a conta
+        if !quer {
+            self.filho_vezes = 0;
+        }
         if quer && self.filho.is_none() && self.filho_vezes < 5 {
             use std::os::windows::process::CommandExt;
             if let Ok(exe) = std::env::current_exe() {

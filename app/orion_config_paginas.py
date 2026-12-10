@@ -129,6 +129,80 @@ class PaginasConfig:
         ],
     }
 
+    # Coluna da direita (como nas Configurações do Windows 10). Destino: página do Orion ("barra/cores"),
+    # página das Configurações do Windows ("ms-settings:...") ou site. A subpágina sem entrada usa a do pai.
+    RELACIONADAS = {
+        "geral": [("Voz e áudio", "voz"), ("Escuta e ativação", "escuta"), ("Chaves de API", "chaves"),
+                  ("Aplicativos de inicialização do Windows", "ms-settings:startupapps")],
+        "voz": [("Escuta e ativação", "escuta"), ("Som do Windows", "ms-settings:sound"),
+                ("Volume dos aplicativos", "ms-settings:apps-volume"), ("Fala do Windows", "ms-settings:speech")],
+        "escuta": [("Voz e áudio", "voz"), ("Reconhecimento do locutor", "integracoes/locutor"),
+                   ("Privacidade do microfone", "ms-settings:privacy-microphone"),
+                   ("Microfone (Som do Windows)", "ms-settings:sound")],
+        "aparencia": [("Temas da barra", "temas"), ("Cores da barra", "barra/cores"),
+                      ("Cores do Windows", "ms-settings:colors"),
+                      ("Plano de fundo", "ms-settings:personalization-background")],
+        "aparencia/legenda": [("Voz e áudio", "voz"), ("Legendas do Windows", "ms-settings:easeofaccess-closedcaptioning")],
+        "integracoes": [("Chaves de API", "chaves"), ("Escuta e ativação", "escuta"),
+                        ("Notificações do Windows", "ms-settings:notifications")],
+        "integracoes/alertas": [("Voz e áudio", "voz"), ("Notificações do Windows", "ms-settings:notifications"),
+                                ("Assistente de foco", "ms-settings:quiethours")],
+        "integracoes/locutor": [("Escuta e ativação", "escuta"),
+                                ("Privacidade do microfone", "ms-settings:privacy-microphone")],
+        "integracoes/email": [("Chaves de API", "chaves"), ("Email e contas", "ms-settings:emailandaccounts")],
+        "integracoes/obs": [("Plugins", "plugins"), ("Capturas do Windows", "ms-settings:gaming-gamedvr")],
+        "pastas": [("Plugins", "plugins"),
+                   ("Acesso ao sistema de arquivos", "ms-settings:privacy-broadfilesystemaccess"),
+                   ("Armazenamento", "ms-settings:storagesense")],
+        "barra": [("Temas da barra", "temas"), ("Plugins", "plugins"),
+                  ("Barra de tarefas do Windows", "ms-settings:taskbar"), ("Cores do Windows", "ms-settings:colors"),
+                  ("Personalização do Windows", "ms-settings:personalization")],
+        "barra/estilo": [("Temas da barra", "temas"), ("Plugins (Dock Tools)", "plugins"),
+                         ("Menu Iniciar do Windows", "ms-settings:personalization-start"),
+                         ("Barra de tarefas do Windows", "ms-settings:taskbar")],
+        "barra/layout": [("Vários monitores", "barra/monitores"), ("Vídeo e escala", "ms-settings:display"),
+                         ("Barra de tarefas do Windows", "ms-settings:taskbar")],
+        "barra/cores": [("Temas da barra", "temas"), ("Tema do assistente", "aparencia/tema"),
+                        ("Cores do Windows", "ms-settings:colors"),
+                        ("Efeitos de transparência", "ms-settings:easeofaccess-visualeffects")],
+        "barra/itens": [("Plugins (monitor do sistema)", "plugins"), ("Data e hora", "ms-settings:dateandtime"),
+                        ("Formato regional", "ms-settings:regionformatting"),
+                        ("Ícones da bandeja do Windows", "ms-settings:taskbar")],
+        "barra/monitores": [("Layout e tamanho", "barra/layout"), ("Vídeo (monitores)", "ms-settings:display"),
+                            ("Barra de tarefas do Windows", "ms-settings:taskbar")],
+        "barra/comportamento": [("Orb e visual", "aparencia/orb"), ("Multitarefa", "ms-settings:multitasking"),
+                                ("Mouse", "ms-settings:mousetouchpad"),
+                                ("Efeitos visuais", "ms-settings:easeofaccess-visualeffects")],
+        "temas": [("Cores da barra", "barra/cores"), ("Estilo da barra", "barra/estilo"), ("Plugins", "plugins"),
+                  ("Cores do Windows", "ms-settings:colors")],
+        "plugins": [("Temas da barra", "temas"), ("Barra de tarefas", "barra"), ("Acesso a pastas", "pastas"),
+                    ("Aplicativos instalados", "ms-settings:appsfeatures")],
+        "chaves": [("Integrações", "integracoes"), ("Geral", "geral")],
+        "sobre": [("Geral", "geral"), ("Sobre o PC", "ms-settings:about"),
+                  ("Windows Update", "ms-settings:windowsupdate")],
+    }
+    _DOCS = "https://github.com/Kaneki0710/Orion-AI-Assistant/blob/main/docs/"
+    _COMENTARIOS = ("Relatar um problema ou sugerir algo", "https://github.com/Kaneki0710/Orion-AI-Assistant/issues")
+    _PLUGIN_DOC = ("Como fazer um plugin que mexe nesta tela", _DOCS + "plugins.md")
+    AJUDA = {
+        "_busca": [("Todas as ajudas do Orion", _DOCS + "README.md"), _COMENTARIOS],
+        "geral": [("Como usar a página Geral", _DOCS + "configuracoes/geral.md"), _COMENTARIOS],
+        "voz": [("Como usar Voz e áudio", _DOCS + "configuracoes/voz.md"), _COMENTARIOS],
+        "escuta": [("Como usar Escuta e ativação", _DOCS + "configuracoes/escuta.md"), _COMENTARIOS],
+        "aparencia": [("Como usar a Aparência", _DOCS + "configuracoes/aparencia.md"), _COMENTARIOS],
+        "integracoes": [("Como usar as Integrações", _DOCS + "configuracoes/integracoes.md"),
+                        ("Plugins com comandos de voz", _DOCS + "plugins.md"), _COMENTARIOS],
+        "pastas": [("Como usar o Acesso a pastas", _DOCS + "configuracoes/pastas.md"), _COMENTARIOS],
+        "barra": [("Como usar a Barra de tarefas", _DOCS + "configuracoes/barra.md"), _PLUGIN_DOC,
+                  ("Como fazer um tema para a barra", _DOCS + "plugins.md#temas-da-barra"), _COMENTARIOS],
+        "temas": [("Como usar os Temas da barra", _DOCS + "configuracoes/temas.md"),
+                  ("Como fazer um tema para a barra", _DOCS + "plugins.md#temas-da-barra"), _COMENTARIOS],
+        "plugins": [("Como usar os Plugins", _DOCS + "configuracoes/plugins.md"),
+                    ("Como fazer um plugin", _DOCS + "plugins.md"), _COMENTARIOS],
+        "chaves": [("Como pegar e usar as chaves", _DOCS + "configuracoes/chaves.md"), _COMENTARIOS],
+        "sobre": [("Todas as ajudas do Orion", _DOCS + "README.md"), _COMENTARIOS],
+    }
+
     def _esquecer(self, pagina):
         """Tira da memória a página e as subpáginas dela (ex.: cores mudaram e precisam ser redesenhadas)."""
         for k in [k for k in self._cache if k == pagina or k.startswith(pagina + "/")]:
@@ -759,6 +833,20 @@ class PaginasConfig:
                 fontes.append(f)
         return fontes
 
+    def pagina_temas(self):
+        import orion_plugins as PL
+        temas = [t for _, t in PL.temas_barra()]
+        if getattr(self, "_coleta", None) is not None:          # índice da busca
+            self._coleta += [(f"Tema {t['nome']}", f"Tema da barra {t.get('estilo', '')}".strip()) for t in temas]
+            return
+        if not temas:
+            self.secao("Nenhum tema instalado", largo=True)
+            self.linha("plugins", "Pegar temas na loja", "Os temas vêm dos plugins. Instale um na loja e ele aparece aqui.",
+                       lambda p: Botao(p, "Abrir a loja", lambda: self.mostrar("plugins")).pack())
+            return
+        self.titulo_secao(f"{len(temas)} temas instalados")
+        self.bloco(GradeTemas(self.conteudo, temas, self.acento, self._aplicar_tema))
+
     def pagina_plugins(self):
         import orion_plugins as PL
         if getattr(self, "_coleta", None) is not None:          # só a busca das Configurações
@@ -848,10 +936,6 @@ class PaginasConfig:
         filtrar()
 
         if aba == "instalados":
-            temas = PL.temas_barra()
-            if temas:
-                self.titulo_secao("Temas da barra")
-                self.bloco(GradeTemas(self.conteudo, [t for _, t in temas], self.acento, self._aplicar_tema))
             self.secao("Plugins de fora da loja", largo=True)
             self.linha("pasta", "Instalar plugin de um arquivo",
                        "Um .zip com o plugin.json dentro. Plugins que não vêm da loja do Orion não são verificados.",
